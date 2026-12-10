@@ -12,4 +12,7 @@ enum PreferenceKey {
     static let locationMapMode = "locationMapMode"
     /// How much history the Location window shows: a `LocationPeriod`.
     static let locationPeriod = "locationPeriod"
+    /// The Find My id of the iPhone the history follows. Absent means the
+    /// one seen most recently.
+    static let locationTrackedPhone = "locationTrackedPhoneID"
 }

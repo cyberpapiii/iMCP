@@ -22,6 +22,7 @@ final class LocationService: Service {
     /// Location's toggle drives sampling; the session only supplies the client.
     private let sampling: LocationSampling
     private let sampler: LocationSampler
+    private let chosenPhone: @Sendable () -> String?
     private let venueLookup: VenueLookup
     private let addresses: ReverseGeocoder.Loader
 
@@ -32,8 +33,10 @@ final class LocationService: Service {
         session: @escaping SessionProvider,
         sampler: LocationSampler,
         venueLookup: VenueLookup,
-        addresses: ReverseGeocoder.Loader? = nil
+        addresses: ReverseGeocoder.Loader? = nil,
+        chosenPhone: @escaping @Sendable () -> String? = TrackedPhoneChoice.saved.read
     ) {
+        self.chosenPhone = chosenPhone
         self.peopleReadiness = peopleReadiness
         self.historyStore = historyStore
         self.sessionProvider = session
@@ -538,6 +541,14 @@ final class LocationService: Service {
         try await withFindMy { try await $0.snapshot(locate: locate) }
     }
 
+    /// The signed-in user's iPhones from Apple's cache, for Settings to offer.
+    /// Empty when Find My cannot be asked.
+    func ownPhones() async -> [TrackablePhone] {
+        guard let snapshot = try? await snapshot(locate: false) else { return [] }
+        return LocationSampler.ownPhones(in: snapshot)
+            .map { TrackablePhone(id: $0.id, name: $0.name, model: $0.model) }
+    }
+
     private var personResolver: LocationPersonResolver {
         LocationPersonResolver(readiness: peopleReadiness, snapshot: { try await self.snapshot(locate: false) })
     }
@@ -714,7 +725,7 @@ final class LocationService: Service {
         var describer = PointDescriber(addresses: addresses, venueLookup: venueLookup)
         do {
             let snapshot = try await snapshot(locate: refresh)
-            guard let phone = LocationSampler.phoneToTrack(in: snapshot) else {
+            guard let phone = LocationSampler.phoneToTrack(in: snapshot, chosen: chosenPhone()) else {
                 throw FindMyError.noDevices
             }
             let fix = phone.location.map {

@@ -27,7 +27,8 @@ enum LocationEnvironment {
     static let lifecycle: LocationDataLifecycle = LocationDataLifecycle(
         history: history,
         readiness: peopleReadiness,
-        bootstrap: FindMyPeopleBootstrap(readiness: peopleReadiness)
+        bootstrap: FindMyPeopleBootstrap(readiness: peopleReadiness),
+        phones: { await service.ownPhones() }
     )
     static let service: LocationService = LocationService(
         peopleReadiness: peopleReadiness,
