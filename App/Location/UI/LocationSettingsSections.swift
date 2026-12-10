@@ -195,9 +195,23 @@ private struct LocationHistorySection: View {
     @State private var deleteFailure: String?
     @State private var showingDeleteAlert = false
     @State private var showingDeletePeopleAlert = false
+    @State private var phones: [TrackablePhone] = []
+    /// The chosen phone's id; empty follows whichever was seen last.
+    @State private var trackedPhone = ""
 
     var body: some View {
         Section {
+            if phones.count > 1 {
+                Picker("iPhone to follow", selection: $trackedPhone) {
+                    Text("Most recently seen").tag("")
+                    ForEach(phones) { phone in
+                        Text(phone.model.map { "\(phone.name) (\($0))" } ?? phone.name).tag(phone.id)
+                    }
+                }
+                .onChange(of: trackedPhone) { _, id in
+                    lifecycle.trackedPhone.write(id.isEmpty ? nil : id)
+                }
+            }
             HStack(alignment: .firstTextBaseline) {
                 if let failure = deleteFailure ?? loadFailure {
                     StatusNote(level: .problem, text: failure)
@@ -241,6 +255,10 @@ private struct LocationHistorySection: View {
             SettingsCaption(
                 "iMCP records enabled device and Find My People positions while it runs, on this Mac only. Apple keeps no history of its own."
             )
+        }
+        .task {
+            trackedPhone = lifecycle.trackedPhone.read() ?? ""
+            phones = await lifecycle.phones()
         }
         .task {
             await load()

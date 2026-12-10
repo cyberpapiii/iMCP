@@ -24,13 +24,15 @@ actor LocationSampler {
 
     /// How long a tick trusts the phone an earlier tick chose. Choosing it
     /// costs a request of its own, and the phone rarely changes, so most
-    /// ticks go straight to locating it. The limit still lets the sampler
-    /// follow the user to a newly active iPhone within the hour.
+    /// ticks go straight to locating it. With no phone chosen in Settings,
+    /// the limit still lets the sampler follow the user to a newly active
+    /// iPhone within the hour.
     static let phoneReuseSeconds: TimeInterval = 3600
 
     private let store: LocationHistoryStore
     private let peopleLoader: @Sendable () async throws -> [FindMyFriendHistoryFix]
     private let now: @Sendable () -> Date
+    private let chosenPhone: @Sendable () -> String?
     private var trackedPhone: (id: String, chosenAt: Date)?
     private var task: Task<Void, Never>?
     private var peopleTasks: [UUID: Task<Void, Never>] = [:]
@@ -45,11 +47,13 @@ actor LocationSampler {
     init(
         store: LocationHistoryStore,
         peopleLoader: @escaping @Sendable () async throws -> [FindMyFriendHistoryFix],
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        chosenPhone: @escaping @Sendable () -> String? = TrackedPhoneChoice.saved.read
     ) {
         self.store = store
         self.peopleLoader = peopleLoader
         self.now = now
+        self.chosenPhone = chosenPhone
     }
 
     func start(webClient: FindMyClient?) {
@@ -130,12 +134,16 @@ actor LocationSampler {
     private func sampleWeb(client: FindMyClient) async {
         do {
             let phoneID: String
-            if let trackedPhone, now().timeIntervalSince(trackedPhone.chosenAt) < Self.phoneReuseSeconds {
+            let chosen = chosenPhone()
+            // A choice made in Settings since the last tick applies now.
+            if let trackedPhone, now().timeIntervalSince(trackedPhone.chosenAt) < Self.phoneReuseSeconds,
+                chosen == nil || chosen == trackedPhone.id
+            {
                 phoneID = trackedPhone.id
             } else {
                 let cached = try await client.snapshot(locate: false)
                 try Task.checkCancellation()
-                guard let phone = Self.phoneToTrack(in: cached) else {
+                guard let phone = Self.phoneToTrack(in: cached, chosen: chosen) else {
                     trackedPhone = nil
                     log.error("No current-user iPhone is available for location history")
                     status.lastFailure = "No iPhone of the signed-in user is visible in Find My."
@@ -150,10 +158,10 @@ actor LocationSampler {
             try Task.checkCancellation()
             // The located snapshot lists every device again. If it no longer
             // agrees on the phone, the next tick chooses afresh.
-            if Self.phoneToTrack(in: snapshot)?.id != phoneID {
+            if Self.phoneToTrack(in: snapshot, chosen: chosen)?.id != phoneID {
                 trackedPhone = nil
             }
-            let written = try await store.record(Self.samples(from: snapshot))
+            let written = try await store.record(Self.samples(from: snapshot, chosen: chosen))
             status.lastSuccessAt = now()
             status.lastFailure = nil
             log.debug("Recorded \(written) new iPhone location samples")
@@ -174,9 +182,9 @@ actor LocationSampler {
         }
     }
 
-    static func samples(from snapshot: FindMySnapshot) -> [LocationSample] {
+    static func samples(from snapshot: FindMySnapshot, chosen: String?) -> [LocationSample] {
         let owners = snapshot.owners
-        guard let phone = phoneToTrack(in: snapshot) else { return [] }
+        guard let phone = phoneToTrack(in: snapshot, chosen: chosen) else { return [] }
         return [phone].compactMap { device in
             guard let fix = device.location else { return nil }
             let owner = owners[device.id]
@@ -198,18 +206,27 @@ actor LocationSampler {
         }
     }
 
-    static func phoneToTrack(in snapshot: FindMySnapshot) -> FindMyDevice? {
+    /// The signed-in user's iPhones.
+    static func ownPhones(in snapshot: FindMySnapshot) -> [FindMyDevice] {
         let currentUserDeviceIDs = Set(
             snapshot.people.first(where: \.isMe)?.devices.map(\.id) ?? []
         )
-        return snapshot.devices
-            .filter {
-                currentUserDeviceIDs.contains($0.id)
-                    && $0.deviceClass?.caseInsensitiveCompare("iPhone") == .orderedSame
-            }
-            .max {
-                ($0.location?.timestamp ?? .distantPast) < ($1.location?.timestamp ?? .distantPast)
-            }
+        return snapshot.devices.filter {
+            currentUserDeviceIDs.contains($0.id)
+                && $0.deviceClass?.caseInsensitiveCompare("iPhone") == .orderedSame
+        }
+    }
+
+    /// The chosen iPhone while the account still has it, whatever the others
+    /// report; otherwise the one seen most recently.
+    static func phoneToTrack(in snapshot: FindMySnapshot, chosen: String?) -> FindMyDevice? {
+        let phones = ownPhones(in: snapshot)
+        if let chosen, let phone = phones.first(where: { $0.id == chosen }) {
+            return phone
+        }
+        return phones.max {
+            ($0.location?.timestamp ?? .distantPast) < ($1.location?.timestamp ?? .distantPast)
+        }
     }
 
     static func samples(from fixes: [FindMyFriendHistoryFix]) -> [LocationSample] {

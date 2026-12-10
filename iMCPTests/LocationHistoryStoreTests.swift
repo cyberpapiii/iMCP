@@ -353,7 +353,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             ]
         )
 
-        let samples = LocationSampler.samples(from: snapshot)
+        let samples = LocationSampler.samples(from: snapshot, chosen: nil)
         XCTAssertEqual(samples.count, 1)
         XCTAssertEqual(samples.first?.deviceID, "phone")
         XCTAssertEqual(samples.first?.personName, "Rob")
@@ -391,9 +391,48 @@ final class LocationHistoryStoreTests: XCTestCase {
             people: [FindMyPerson(id: nil, name: "Rob", isMe: true, devices: [phone, mac, accessory])]
         )
 
-        let samples = LocationSampler.samples(from: snapshot)
+        let samples = LocationSampler.samples(from: snapshot, chosen: nil)
 
         XCTAssertEqual(samples.map(\.deviceID), ["phone"])
+    }
+
+    /// Two iPhones on one Apple ID both report fixes. The one chosen in
+    /// Settings is followed even when the other reported later; with no
+    /// choice, or a chosen phone the account no longer has, the latest wins.
+    func testTheChosenIPhoneIsFollowedOverANewerOne() {
+        func phone(_ id: String, seenAt seconds: TimeInterval) -> FindMyDevice {
+            FindMyDevice(
+                id: id,
+                name: id,
+                model: "iPhone",
+                deviceClass: "iPhone",
+                batteryLevel: 0.5,
+                batteryStatus: "NotCharging",
+                isThisDevice: false,
+                ownerID: nil,
+                canPlaySound: true,
+                location: FindMyFix(
+                    latitude: 40.7,
+                    longitude: -73.9,
+                    horizontalAccuracy: 12,
+                    timestamp: Date(timeIntervalSince1970: seconds),
+                    positionType: "GPS",
+                    isOld: false
+                )
+            )
+        }
+        let old = phone("old-phone", seenAt: 1_700_000_000)
+        let new = phone("new-phone", seenAt: 1_700_000_600)
+        let snapshot = FindMySnapshot(
+            devices: [old, new],
+            people: [FindMyPerson(id: nil, name: "Sam", isMe: true, devices: [old, new])]
+        )
+
+        XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: "old-phone")?.id, "old-phone")
+        XCTAssertEqual(LocationSampler.samples(from: snapshot, chosen: "old-phone").map(\.deviceID), ["old-phone"])
+        XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: nil)?.id, "new-phone")
+        XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: "sold-phone")?.id, "new-phone")
+        XCTAssertEqual(LocationSampler.ownPhones(in: snapshot).map(\.id), ["old-phone", "new-phone"])
     }
 
     func testPeopleHistoryUsesStableIdentityGateAndFriendOnlyPurge() async throws {
