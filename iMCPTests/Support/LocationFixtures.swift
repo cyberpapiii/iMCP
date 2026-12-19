@@ -31,7 +31,7 @@ extension LocationService {
             peopleReadiness: peopleReadiness,
             historyStore: historyStore,
             session: session,
-            sampler: LocationSampler(store: historyStore, peopleLoader: { [] }),
+            sampler: LocationSampler(store: historyStore, peopleLoader: { [] }, chosenPhone: { nil }),
             venueLookup: venueLookup,
             addresses: addresses
         )

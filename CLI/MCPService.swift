@@ -29,7 +29,13 @@ enum ResolvedEndpoint: Equatable {
         }
     }
 
-    var isLoopback: Bool {
+    /// Only a signed app's endpoint file can receive the bearer code. A
+    /// matching Bonjour name alone does not authenticate the listener.
+    func pairingCodeToSend(_ code: String?) -> String? {
+        isLoopback ? code : nil
+    }
+
+    private var isLoopback: Bool {
         if case .loopback = self { return true }
         return false
     }
@@ -72,17 +78,7 @@ actor MCPService: Service {
 
                 log.info("Creating connection to endpoint...")
 
-                let delivery = CLIBootstrap.pairingCodeDelivery(pairingCode, resolvedViaLoopback: plan.isLoopback)
-                if delivery == .withheld {
-                    log.warning("\(CLIBootstrap.withheldPairingCodeNotice)")
-                }
-
-                let newProxy = StdioProxy(
-                    endpoint: plan.endpoint,
-                    isLoopback: plan.isLoopback,
-                    log: log,
-                    pairingCode: delivery.code
-                )
+                let newProxy = StdioProxy(route: plan, log: log, pairingCode: pairingCode)
                 proxy = newProxy
                 // SIGTERM and SIGINT only raise a graceful-shutdown flag,
                 // and a connected proxy never checks it: it sits in socket

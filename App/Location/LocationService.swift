@@ -22,7 +22,6 @@ final class LocationService: Service {
     /// Location's toggle drives sampling; the session only supplies the client.
     private let sampling: LocationSampling
     private let sampler: LocationSampler
-    private let chosenPhone: @Sendable () -> String?
     private let venueLookup: VenueLookup
     private let addresses: ReverseGeocoder.Loader
 
@@ -33,10 +32,8 @@ final class LocationService: Service {
         session: @escaping SessionProvider,
         sampler: LocationSampler,
         venueLookup: VenueLookup,
-        addresses: ReverseGeocoder.Loader? = nil,
-        chosenPhone: @escaping @Sendable () -> String? = TrackedPhoneChoice.saved.read
+        addresses: ReverseGeocoder.Loader? = nil
     ) {
-        self.chosenPhone = chosenPhone
         self.peopleReadiness = peopleReadiness
         self.historyStore = historyStore
         self.sessionProvider = session
@@ -725,7 +722,7 @@ final class LocationService: Service {
         var describer = PointDescriber(addresses: addresses, venueLookup: venueLookup)
         do {
             let snapshot = try await snapshot(locate: refresh)
-            guard let phone = LocationSampler.phoneToTrack(in: snapshot, chosen: chosenPhone()) else {
+            guard let phone = sampler.phoneToTrack(in: snapshot) else {
                 throw FindMyError.noDevices
             }
             let fix = phone.location.map {

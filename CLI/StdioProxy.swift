@@ -102,8 +102,7 @@ func stdinStream(
 }
 
 actor StdioProxy {
-    private let endpoint: NWEndpoint
-    private let isLoopback: Bool
+    private let route: ResolvedEndpoint
     private let log: Logger
     private let pairingCode: String?
     private let stdin: FileDescriptor
@@ -141,7 +140,6 @@ actor StdioProxy {
         stdinLatch.seal()
     }
 
-    /// Read once, in `start()`, before connecting.
     private let signingKeyRead: DeadlinedValue<P256.Signing.PrivateKey?>
     private var signingKey: P256.Signing.PrivateKey?
 
@@ -151,25 +149,23 @@ actor StdioProxy {
     private static let networkBufferSize = 10 * 1024 * 1024
 
     /// - Parameters:
-    ///   - isLoopback: Whether `endpoint` came from the endpoint file rather
-    ///     than Bonjour. Only the failure notice depends on it.
-    ///   - pairingCode: Included in the signed auth response, which lets a
-    ///     first-run client pair without the approval dialog.
     ///   - stdin: Where client bytes come from. CLITests pass a pipe.
     ///   - readSigningKey: A blocking read of the key that answers the
     ///     challenge. CLITests pass their own.
     init(
-        endpoint: NWEndpoint,
-        isLoopback: Bool,
+        route: ResolvedEndpoint,
         log: Logger,
         pairingCode: String? = nil,
         stdin: FileDescriptor = .standardInput,
         readSigningKey: @escaping @Sendable () -> P256.Signing.PrivateKey? = { ClientKeyStore.loadSigningKey() }
     ) {
-        self.endpoint = endpoint
-        self.isLoopback = isLoopback
+        self.route = route
         self.log = log
-        self.pairingCode = pairingCode
+        let permittedCode = route.pairingCodeToSend(pairingCode)
+        if pairingCode != nil && permittedCode == nil {
+            log.warning("\(CLIBootstrap.withheldPairingCodeNotice)")
+        }
+        self.pairingCode = permittedCode
         self.stdin = stdin
         self.signingKeyRead = DeadlinedValue(readSigningKey)
     }
@@ -184,10 +180,10 @@ actor StdioProxy {
         signingKey = await resolveSigningKey()
         guard isRunning else { throw CancellationError() }
 
-        let connection = NWConnection(to: endpoint, using: WireContract.loopbackParameters())
+        let connection = NWConnection(to: route.endpoint, using: WireContract.loopbackParameters())
         self.connection = connection
         let log = self.log
-        let timeoutNotice = CLIBootstrap.connectionTimeoutNotice(isLoopback: isLoopback)
+        let timeoutNotice = CLIBootstrap.connectionTimeoutNotice(for: route)
 
         do {
             try await connection.startUntilReady(queue: connectionQueue, timeout: CLIBootstrap.connectTimeout) {
@@ -273,7 +269,7 @@ actor StdioProxy {
     private func handleConnectionState(_ state: NWConnection.State) async {
         switch state {
         case .ready:
-            log.debug("Connection established to \(endpoint)")
+            log.debug("Connection established to \(route.endpoint)")
         case .failed(let error):
             log.debug("Connection failed: \(error)")
             await stop()

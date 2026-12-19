@@ -38,11 +38,12 @@ trap cleanup EXIT
 # Only an install signs, so `build` works on a Mac without a development
 # certificate.
 if [[ "${COMMAND}" != "build" ]]; then
+  identities="$(security find-identity -v -p codesigning)"
   if [[ -z "${SIGN_IDENTITY}" && -d "${INSTALL_APP}" ]]; then
     installed_authority="$("${ROOT_DIR}/Scripts/verify-app-signing.sh" --print-authority "${INSTALL_APP}")"
     case "$(imcp_authority_kind "${installed_authority}")" in
       development)
-        if security find-identity -v -p codesigning | grep -qF "\"${installed_authority}\""; then
+        if grep -qF "\"${installed_authority}\"" <<<"${identities}"; then
           SIGN_IDENTITY="${installed_authority}"
         fi
         ;;
@@ -50,10 +51,10 @@ if [[ "${COMMAND}" != "build" ]]; then
   fi
   # Nothing installed to match: use this Mac's first Apple Development identity.
   if [[ -z "${SIGN_IDENTITY}" ]]; then
-    SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/"Apple Development:/ {print $2; exit}')"
+    SIGN_IDENTITY="$(awk -F'"' '/"Apple Development:/ {print $2; exit}' <<<"${identities}")"
   fi
 
-  if [[ -z "${SIGN_IDENTITY}" ]] || ! security find-identity -v -p codesigning | grep -qF "${SIGN_IDENTITY}"; then
+  if [[ -z "${SIGN_IDENTITY}" ]] || ! grep -qF "${SIGN_IDENTITY}" <<<"${identities}"; then
     echo "error: code-signing identity not found: ${SIGN_IDENTITY:-none; set IMCP_SIGN_IDENTITY}" >&2
     exit 1
   fi

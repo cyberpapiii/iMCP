@@ -124,8 +124,9 @@ packages to chase those editor-only warnings.
   `docs/solutions/ui-bugs/service-toggle-stale-redraw.md`).
 - `App/Tools/` - the service contract and what every tool is made of.
   `Service.swift` is the protocol; `ServiceEntry.swift` is one service's
-  name, switch key, and ID. `ToolCatalog.swift` builds, lists, and calls the
-  tools. `ToolArgument.swift` makes each tool argument's JSON Schema and its
+  kind, switch key, and ID. `ServiceKind` gives the display name and selects
+  the UI presentation. The gate still identifies the service by its type.
+  `ToolCatalog.swift` builds, lists, and calls the tools. `ToolArgument.swift` makes each tool argument's JSON Schema and its
   parser from one value; declare a new argument as one of its kinds (or a
   `ToolArgument` with an explicit schema), never as a hand-written schema
   plus a separate read, so tools/list cannot drift from what is enforced.
@@ -155,8 +156,11 @@ packages to chase those editor-only warnings.
   the store owns the place-name rule (`NamedPlace.name(from:)`) the tools
   and the window both go through.
   `LocationEnvironment` makes Location's long-lived parts once (the iCloud
-  session included), hands the sampler and the Find My People gate each
-  other's hooks; `LocationWindowModel.live()` builds the window's model from
+  session included), shares the saved phone choice between Settings and
+  the sampler, and hands the sampler and the Find My People gate each
+  other's hooks. `location_now` uses the sampler's phone selection. Fixtures
+  pass their own choice so local preferences cannot change scripted requests.
+  `LocationWindowModel.live()` builds the window's model from
   those parts, so the Location core never names its window. `LocationService`
   and `LocationWindowModel` take every dependency, so a test passes its own.
   `UI/` is the Location window (`LocationWindowModel`, the map, the stop
@@ -225,8 +229,10 @@ packages to chase those editor-only warnings.
   startup and builds the one logger that it passes
   to `MCPService.swift`, which finds and connects to the
   app, and `StdioProxy.swift`, the stdio proxy. No other file reads a global.
+  Keep the `ResolvedEndpoint` intact through proxy creation. It decides
+  whether the connection can receive a pairing code.
   Alongside them sit `BonjourEndpointSelection.swift`, `CLIBootstrap.swift`
-  (timeouts, notices, recovery rules), `ClientKeyStore.swift`, and
+  (pairing inputs, timeouts, notices, recovery rules), `ClientKeyStore.swift`, and
   `StdinFrameScanner.swift` (splits stdin into whole JSON-RPC messages). The
   CLI's Keychain key stays in the file keychain (`KeychainItem`
   `.fileOnly`); do not move it. `ClientKeyStore` makes a new key only where
@@ -247,7 +253,7 @@ packages to chase those editor-only warnings.
   (`AsyncGate`, `Counter`, `TestClock`, temporary defaults and directories,
   `InMemoryKeychainItem` (the one Keychain double, with the failure knobs
   tests need, and the paired-client, iCloud, and Find My People storages
-  built on it, and `waitForSaves`), `CountLatch` (a test wait that fails
+  built on it, `waitForLoads`, and `waitForSaves`), `CountLatch` (a test wait that fails
   after 5 s instead of hanging), `waitUntil` (the one poll, for state
   nothing announces, such as AppKit layout), `ScriptedTransport`, `LoopbackClient.swift` (a
   real loopback client of a `ServerNetworkManager`, `ApprovalPromptRecorder`,
@@ -329,7 +335,7 @@ packages to chase those editor-only warnings.
   motion, and the shared glass and material helpers),
   `SingleWindowPresenter.swift` (how a window of this menu bar app comes to
   the front: activate, then order front; use it for any new window),
-  `ServicePresentation.swift` (each service's icon and color, keyed by ID),
+  `ServicePresentation.swift` (each service's icon and color, exhaustive over `ServiceKind`),
   and `StatusSummary.swift` (the status row vocabulary).
 - `App/Support/` - Foundation, AppKit, Logger, and Bundle extensions,
   `NamedCases`, `AppLinks` (the web pages the app opens), `WallClock`

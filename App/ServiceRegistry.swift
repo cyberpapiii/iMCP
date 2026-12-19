@@ -4,81 +4,81 @@ enum ServiceRegistry {
         var items: [ServiceEntry] = [
             ServiceEntry(
                 service: BrowserHistoryService.shared,
-                name: "Browser History",
+                kind: .browserHistory,
                 enabledKey: "browserHistoryEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: CalendarService.shared,
-                name: "Calendar",
+                kind: .calendar,
                 enabledKey: "calendarEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: CallHistoryService.shared,
-                name: "Call History",
+                kind: .callHistory,
                 enabledKey: "callHistoryEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: CaptureService.shared,
-                name: "Capture",
+                kind: .capture,
                 enabledKey: "captureEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: ContactsService.shared,
-                name: "Contacts",
+                kind: .contacts,
                 enabledKey: "contactsEnabled",
                 defaultEnabled: false
             ),
-            location,
-            ServiceEntry(service: MapsService.shared, name: "Maps", enabledKey: "mapsEnabled", defaultEnabled: true),
+            ServiceEntry(
+                service: LocationEnvironment.service,
+                kind: .location,
+                enabledKey: "locationEnabled",
+                defaultEnabled: true
+            ),
+            ServiceEntry(service: MapsService.shared, kind: .maps, enabledKey: "mapsEnabled", defaultEnabled: true),
             ServiceEntry(
                 service: MessageService.shared,
-                name: "Messages",
+                kind: .messages,
                 enabledKey: "messagesEnabled",
                 defaultEnabled: false
             ),
-            ServiceEntry(
-                service: NotesService.shared,
-                name: "Notes",
-                enabledKey: "notesEnabled",
-                defaultEnabled: false
-            ),
+            ServiceEntry(service: NotesService.shared, kind: .notes, enabledKey: "notesEnabled", defaultEnabled: false),
             ServiceEntry(
                 service: NotificationsService.shared,
-                name: "Notifications",
+                kind: .notifications,
                 enabledKey: "notificationsEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: PhotoService.shared,
-                name: "Photos",
+                kind: .photos,
                 enabledKey: "photosEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: RemindersService.shared,
-                name: "Reminders",
+                kind: .reminders,
                 enabledKey: "remindersEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: ScreenTimeService.shared,
-                name: "Screen Time",
+                kind: .screenTime,
                 enabledKey: "screenTimeEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: ShortcutsService.shared,
-                name: "Shortcuts",
+                kind: .shortcuts,
                 enabledKey: "shortcutsEnabled",
                 defaultEnabled: false
             ),
             ServiceEntry(
                 service: UtilitiesService.shared,
-                name: "Utilities",
+                kind: .utilities,
                 enabledKey: "utilitiesEnabled",
                 defaultEnabled: true
             ),
@@ -89,18 +89,10 @@ enum ServiceRegistry {
         return items
     }()
 
-    static let location = ServiceEntry(
-        service: LocationEnvironment.service,
-        name: "Location",
-        enabledKey: "locationEnabled",
-        defaultEnabled: true,
-        isLocation: true
-    )
-
     /// Listed only where WeatherKit is available.
     static let weather = ServiceEntry(
         service: WeatherService.shared,
-        name: "Weather",
+        kind: .weather,
         enabledKey: "weatherEnabled",
         defaultEnabled: false
     )

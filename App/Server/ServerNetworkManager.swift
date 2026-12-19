@@ -229,15 +229,28 @@ actor ServerNetworkManager {
         await removeConnection(id)
     }
 
-    private func closeIfUnapproved(_ id: UUID) async {
-        guard var entry = connections[id], !entry.session.isApproved else { return }
+    private enum ToolAccess {
+        case unapproved
+        case disabled
+        case enabled(ToolCatalog, Set<String>)
+    }
+
+    /// Check approval and charge a rejected request in the same actor turn.
+    private func toolAccess(for id: UUID) async throws -> ToolAccess {
+        if isConnectionApproved(id) {
+            // Reachable between switching iMCP off and the session's removal.
+            guard isEnabledState else { return .disabled }
+            return .enabled(try toolCatalog(), enabledServiceIDs)
+        }
+        guard var entry = connections[id] else { return .unapproved }
         let limitReached = entry.session.recordUnapprovedRequest()
         connections[id] = entry
-        guard limitReached else { return }
+        guard limitReached else { return .unapproved }
         Logger.server.error(
             "Closing unapproved connection \(id, privacy: .public) after \(entry.session.unapprovedRequests) rejected requests"
         )
         await removeConnection(id)
+        return .unapproved
     }
 
     // MARK: - Authentication and admission
@@ -317,20 +330,20 @@ actor ServerNetworkManager {
 
         let pairing: (fingerprint: String, route: PairingOutcome.Route)?
         switch session.admission(hasRoomToAwaitApproval: hasRoomToAwaitApproval) {
-        case .admit(let pairsByCode):
+        case .admit(let pairingFingerprint):
             Logger.server.info("Auto-approving pre-authenticated connection \(id)")
-            pairing = pairsByCode ? session.verifiedFingerprint.map { ($0, .pairingCode) } : nil
+            pairing = pairingFingerprint.map { ($0, .pairingCode) }
         case .deny(.invalidSignature):
             Logger.server.notice("Denying connection \(id): auth response did not verify")
             return false
         case .deny(.approvalQueueFull):
             Logger.server.warning("Denying connection \(id): approval queue is full")
             return false
-        case .ask:
+        case .ask(let verifiedFingerprint):
             let request = ConnectionApprovalRequest(
                 connectionID: id,
                 clientName: clientName,
-                verifiedFingerprint: session.verifiedFingerprint
+                verifiedFingerprint: verifiedFingerprint
             )
             let answer = await askForApproval(request)
             guard answer != .denied else { return false }
@@ -419,19 +432,19 @@ actor ServerNetworkManager {
 
             Logger.server.debug("Handling ListTools request for \(connectionID)")
 
-            guard await self.isConnectionApproved(connectionID) else {
+            let tools: [MCP.Tool]
+            switch try await self.toolAccess(for: connectionID) {
+            case .unapproved:
                 Logger.server.warning(
                     "ListTools rejected for unapproved connection: \(connectionID, privacy: .public)"
                 )
-                await self.closeIfUnapproved(connectionID)
                 throw MCPError.internalError(
                     "iMCP connection is not approved. Approve the client in iMCP; if it is already paired, reconnect."
                 )
-            }
-
-            var tools: [MCP.Tool] = []
-            if await self.isEnabledState {
-                tools = try await self.toolCatalog().tools(enabled: self.enabledServiceIDs)
+            case .disabled:
+                tools = []
+            case .enabled(let catalog, let services):
+                tools = catalog.tools(enabled: services)
             }
 
             Logger.server.debug("Returning \(tools.count) available tools for \(connectionID)")
@@ -448,46 +461,43 @@ actor ServerNetworkManager {
 
             Logger.server.debug("Tool call received from \(connectionID): \(params.name)")
 
-            guard await self.isConnectionApproved(connectionID) else {
-                Logger.server.warning(
-                    "Tool call rejected for unapproved connection: \(connectionID, privacy: .public)"
-                )
-                await self.closeIfUnapproved(connectionID)
-                return CallTool.Result(
-                    content: [
-                        .text(
-                            text: "Connection is not approved. Please approve the client in iMCP.",
-                            annotations: nil,
-                            _meta: nil
-                        )
-                    ],
-                    isError: true
-                )
-            }
-
-            // Reachable between switching iMCP off and the session's removal.
-            guard await self.isEnabledState else {
-                Logger.server.notice("Tool call rejected: iMCP is disabled")
-                return CallTool.Result(
-                    content: [
-                        .text(
-                            text: "iMCP is currently disabled. Please enable it to use tools.",
-                            annotations: nil,
-                            _meta: nil
-                        )
-                    ],
-                    isError: true
-                )
-            }
-
             do {
-                let result = try await self.toolCatalog().call(
-                    named: params.name,
-                    arguments: params.arguments ?? [:],
-                    enabled: self.enabledServiceIDs
-                )
-                Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
-                return result
+                switch try await self.toolAccess(for: connectionID) {
+                case .unapproved:
+                    Logger.server.warning(
+                        "Tool call rejected for unapproved connection: \(connectionID, privacy: .public)"
+                    )
+                    return CallTool.Result(
+                        content: [
+                            .text(
+                                text: "Connection is not approved. Please approve the client in iMCP.",
+                                annotations: nil,
+                                _meta: nil
+                            )
+                        ],
+                        isError: true
+                    )
+                case .disabled:
+                    Logger.server.notice("Tool call rejected: iMCP is disabled")
+                    return CallTool.Result(
+                        content: [
+                            .text(
+                                text: "iMCP is currently disabled. Please enable it to use tools.",
+                                annotations: nil,
+                                _meta: nil
+                            )
+                        ],
+                        isError: true
+                    )
+                case .enabled(let catalog, let services):
+                    let result = try await catalog.call(
+                        named: params.name,
+                        arguments: params.arguments ?? [:],
+                        enabled: services
+                    )
+                    Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
+                    return result
+                }
             } catch {
                 return ToolCatalog.errorResult(for: error, toolName: params.name)
             }

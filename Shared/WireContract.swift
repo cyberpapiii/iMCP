@@ -77,7 +77,7 @@ enum HandshakeDeadline {
 enum PairingCode {
     /// No I, O, 0, or 1, so a code read aloud or retyped cannot be misread.
     static let alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    static let lengths = AuthPreamble.minPairingCodeLength ... AuthPreamble.maxPairingCodeLength
+    static let lengths = 6 ... 8
     /// How `imcp-server` is handed a code. The Connect window shows both.
     static let flag = "--pair"
     static let environmentVariable = "IMCP_PAIR_CODE"

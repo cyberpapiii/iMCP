@@ -1,25 +1,30 @@
-/// What the tool gate and the on/off switches need to know about one
-/// service. How it looks lives in `ServicePresentation`; what it needs from
-/// macOS, in its own `permission`.
+enum ServiceKind: String {
+    case browserHistory = "Browser History"
+    case calendar = "Calendar"
+    case callHistory = "Call History"
+    case capture = "Capture"
+    case contacts = "Contacts"
+    case location = "Location"
+    case maps = "Maps"
+    case messages = "Messages"
+    case notes = "Notes"
+    case notifications = "Notifications"
+    case photos = "Photos"
+    case reminders = "Reminders"
+    case screenTime = "Screen Time"
+    case shortcuts = "Shortcuts"
+    case utilities = "Utilities"
+    case weather = "Weather"
+}
+
 struct ServiceEntry {
     let service: any Service
-    /// What the menu, tool errors, and the listener endpoint file call it.
-    let name: String
+    let kind: ServiceKind
     /// A persisted UserDefaults key; it must never change.
     let enabledKey: String
     let defaultEnabled: Bool
-    /// Location is the one service the menu and Settings treat apart: its
-    /// switch also governs recording and the iCloud row.
-    let isLocation: Bool
 
-    init(service: any Service, name: String, enabledKey: String, defaultEnabled: Bool, isLocation: Bool = false) {
-        self.service = service
-        self.name = name
-        self.enabledKey = enabledKey
-        self.defaultEnabled = defaultEnabled
-        self.isLocation = isLocation
-    }
-
+    var name: String { kind.rawValue }
     var id: String { Self.id(of: service) }
 
     /// The one place a service's ID is derived. Nothing persists it; it only

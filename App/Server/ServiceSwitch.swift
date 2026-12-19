@@ -1,7 +1,6 @@
 import OSLog
 
 /// One service's switch and permission, as the menu and Settings drive them.
-/// How it looks lives in `ServicePresentation`, keyed by the same ID.
 struct ServiceSwitch: Identifiable {
     let entry: ServiceEntry
     private let readEnabled: () -> Bool

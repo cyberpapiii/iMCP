@@ -18,64 +18,72 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    var group: Group? {
-        switch self {
-        case .overview: return nil
-        case .general, .permissions, .clients: return .setup
-        case .location: return .data
-        case .about: return .app
-        }
+    struct Page {
+        let group: Group?
+        let title: String
+        let systemImage: String
+        let color: Color
+        let keywords: [String]
     }
 
-    var title: String {
+    var page: Page {
         switch self {
-        case .overview: return "iMCP"
-        case .general: return "General"
-        case .permissions: return "Permissions"
-        case .clients: return "Clients"
-        case .location: return "Location"
-        case .about: return "About"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .overview: return "server.rack"
-        case .general: return "gearshape.fill"
-        case .permissions: return "lock.shield.fill"
-        case .clients: return "app.connected.to.app.below.fill"
-        case .location: return ServicePresentation.of("LocationService").iconName
-        case .about: return "info.circle.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .overview, .permissions: return .blue
-        case .general, .about: return .gray
-        case .clients: return .teal
-        case .location: return ServicePresentation.of("LocationService").color
-        }
-    }
-
-    /// Words a search should find this page by, besides its title.
-    private var keywords: [String] {
-        switch self {
-        case .overview: return ["server", "status", "running", "on", "off", "switch"]
-        case .general: return ["menu bar", "login", "launch", "startup", "always", "running", "relaunch"]
+        case .overview:
+            Page(
+                group: nil,
+                title: "iMCP",
+                systemImage: "server.rack",
+                color: .blue,
+                keywords: ["server", "status", "running", "on", "off", "switch"]
+            )
+        case .general:
+            Page(
+                group: .setup,
+                title: "General",
+                systemImage: "gearshape.fill",
+                color: .gray,
+                keywords: ["menu bar", "login", "launch", "startup", "always", "running", "relaunch"]
+            )
         case .permissions:
-            return ["full disk access", "icloud", "account", "sign in", "grant", "privacy", "services"]
-        case .clients: return ["paired", "unpair", "agent", "connect", "claude", "codex"]
-        case .location: return ["find my", "people", "history", "places", "visits"]
-        case .about: return ["version", "github", "source", "issue", "bug", "copyright"]
+            Page(
+                group: .setup,
+                title: "Permissions",
+                systemImage: "lock.shield.fill",
+                color: .blue,
+                keywords: ["full disk access", "icloud", "account", "sign in", "grant", "privacy", "services"]
+            )
+        case .clients:
+            Page(
+                group: .setup,
+                title: "Clients",
+                systemImage: "app.connected.to.app.below.fill",
+                color: .teal,
+                keywords: ["paired", "unpair", "agent", "connect", "claude", "codex"]
+            )
+        case .location:
+            Page(
+                group: .data,
+                title: ServiceKind.location.rawValue,
+                systemImage: ServiceKind.location.presentation.iconName,
+                color: ServiceKind.location.presentation.color,
+                keywords: ["find my", "people", "history", "places", "visits"]
+            )
+        case .about:
+            Page(
+                group: .app,
+                title: "About",
+                systemImage: "info.circle.fill",
+                color: .gray,
+                keywords: ["version", "github", "source", "issue", "bug", "copyright"]
+            )
         }
     }
 
-    /// Whether a search, by any word in it, finds this page.
     func matches(_ search: String) -> Bool {
         let words = search.lowercased().split(separator: " ")
         guard !words.isEmpty else { return true }
-        let haystack = ([title] + keywords).joined(separator: " ").lowercased()
+        let page = self.page
+        let haystack = ([page.title] + page.keywords).joined(separator: " ").lowercased()
         return words.allSatisfy { haystack.contains($0) }
     }
 }

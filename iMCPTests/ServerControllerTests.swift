@@ -34,7 +34,7 @@ final class ServerControllerTests: XCTestCase {
         let service = UtilitiesService()
         let entry = ServiceEntry(
             service: service,
-            name: "Utilities",
+            kind: .utilities,
             enabledKey: "utilitiesEnabled",
             defaultEnabled: true
         )
@@ -72,10 +72,9 @@ final class ServerControllerTests: XCTestCase {
     func testLocationIsOnOnlyWhileItsSwitchIs() async throws {
         let entry = ServiceEntry(
             service: UtilitiesService(),
-            name: "Location",
+            kind: .location,
             enabledKey: "locationEnabled",
-            defaultEnabled: false,
-            isLocation: true
+            defaultEnabled: false
         )
         let controller = makeController(defaults: makeTemporaryDefaults(), entries: [entry])
         let location = try XCTUnwrap(controller.serviceSwitches.first)

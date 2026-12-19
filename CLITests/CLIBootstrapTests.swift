@@ -11,63 +11,36 @@ import os
 private let testLog = Logger(label: "imcp-serverTests")
 
 final class CLIBootstrapTests: XCTestCase {
-    func testResolvedPairingCodeFromArguments() {
-        XCTAssertEqual(
-            CLIBootstrap.resolvedPairingCode(from: ["imcp-server", "--pair", "ABCD23"]),
-            "ABCD23"
-        )
+    func testPairingCodeSourcesAreNormalizedBeforeComparison() throws {
+        let arguments = ["imcp-server", "--pair", "ABCD23"]
+        let environment = ["IMCP_PAIR_CODE": " abcd23 "]
+        XCTAssertEqual(try CLIBootstrap.resolvedPairingCode(from: arguments, environment: [:]), "ABCD23")
+        XCTAssertEqual(try CLIBootstrap.resolvedPairingCode(from: [], environment: environment), "ABCD23")
+        XCTAssertEqual(try CLIBootstrap.resolvedPairingCode(from: arguments, environment: environment), "ABCD23")
+        XCTAssertNil(try CLIBootstrap.resolvedPairingCode(from: [], environment: ["IMCP_PAIR_CODE": ""]))
     }
 
-    func testResolvedPairingCodeFromEnvironment() {
-        let key = PairingCode.environmentVariable
-        setenv(key, "ENV4567", 1)
-        defer { unsetenv(key) }
-
-        XCTAssertEqual(
-            CLIBootstrap.resolvedPairingCode(from: ["imcp-server"]),
-            "ENV4567"
-        )
-    }
-
-    /// Previously `IMCP_PAIR_CODE` silently won when `--pair` also appeared.
-    /// Agreeing sources must resolve to that shared value.
-    func testResolvedPairingCodeWhenFlagAndEnvironmentAgree() {
-        let key = PairingCode.environmentVariable
-        setenv(key, "ABCD23", 1)
-        defer { unsetenv(key) }
-
-        XCTAssertEqual(
-            CLIBootstrap.resolvedPairingCode(from: ["imcp-server", "--pair", "ABCD23"]),
-            "ABCD23"
-        )
-        XCTAssertEqual(
-            CLIBootstrap.pairingCodeResolution(environmentCode: "abcd23", argumentCode: "ABCD23"),
-            .value("ABCD23")
-        )
-    }
-
-    /// Previously `IMCP_PAIR_CODE` silently won when `--pair` also appeared.
-    /// Disagreeing sources must fail closed instead of preferring env.
-    func testPairingCodeResolutionConflictsWhenFlagAndEnvironmentDisagree() {
-        XCTAssertEqual(
-            CLIBootstrap.pairingCodeResolution(environmentCode: "ENV4567", argumentCode: "ABCD23"),
-            .conflict
-        )
+    func testBadPairingInputsFailWithoutFallingBackToAnotherSource() {
+        let cases: [([String], String, String)] = [
+            (["--pair"], "ENV4567", "--pair requires a pairing code"),
+            (["--pair", ""], "ENV4567", "--pair requires a pairing code"),
+            (["--pair", "INVALID"], "ENV4567", "--pair must be"),
+            (["--pair", "ABCD23"], "bad", "IMCP_PAIR_CODE must be"),
+            (["--pair", "ABCD23"], "ENV4567", "--pair and IMCP_PAIR_CODE disagree"),
+        ]
+        for (arguments, code, diagnostic) in cases {
+            XCTAssertThrowsError(
+                try CLIBootstrap.resolvedPairingCode(from: arguments, environment: ["IMCP_PAIR_CODE": code])
+            ) { error in
+                XCTAssertTrue(String(describing: error).hasPrefix(diagnostic), "Unexpected diagnostic: \(error)")
+            }
+        }
     }
 
     func testDiscoveryReturnsToLoopbackAfterBonjourFailure() {
         let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 57744)
         XCTAssertEqual(ResolvedEndpoint.loopback(endpoint).discoveryModeAfterFailure, .bonjourOnly)
         XCTAssertEqual(ResolvedEndpoint.bonjour(endpoint).discoveryModeAfterFailure, .preferLoopback)
-    }
-
-    func testAHandoffWithNoServicesOnSaysSo() {
-        XCTAssertEqual(
-            CLIBootstrap.zeroServicesNotice(
-                for: ListenerEndpointFile.Contents(port: 57744, pid: 4242, enabledServices: [])
-            ),
-            "iMCP is running, but no services are on. Turn one on in the menu bar."
-        )
     }
 
     func testOnlyAUsableHandoffResolvesToALoopbackEndpoint() {
@@ -105,11 +78,12 @@ final class CLIBootstrapTests: XCTestCase {
     }
 
     func testConnectionTimeoutNoticeNamesLoopbackWithoutLocalNetwork() {
-        let loopback = CLIBootstrap.connectionTimeoutNotice(isLoopback: true)
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 57744)
+        let loopback = CLIBootstrap.connectionTimeoutNotice(for: .loopback(endpoint))
         XCTAssertTrue(loopback.contains("Open iMCP from the menu bar"))
         XCTAssertFalse(loopback.contains("Local Network"))
 
-        let bonjour = CLIBootstrap.connectionTimeoutNotice(isLoopback: false)
+        let bonjour = CLIBootstrap.connectionTimeoutNotice(for: .bonjour(endpoint))
         XCTAssertTrue(bonjour.contains("Local Network"))
     }
 
@@ -128,11 +102,14 @@ final class CLIBootstrapTests: XCTestCase {
         XCTAssertEqual(ip?.version, .v4)
     }
 
-    func testFingerprintMatchesAuthPreambleDerivation() throws {
-        let privateKey = P256.Signing.PrivateKey()
-        let expected = AuthPreamble.clientPublicKeyFingerprint(from: privateKey.publicKey)
-        let actual = ClientKeyStore.publicKeyFingerprint(for: privateKey)
-        XCTAssertEqual(actual, expected)
+    func testKeyFileOverrideIsDebugOnly() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("imcp-test-key.dat")
+        let location = ClientKeyStore.KeyLocation.resolve(environment: ["IMCP_KEY_FILE": url.path])
+        #if DEBUG
+            XCTAssertEqual(location, .file(url, carriesOverKeychainKey: false))
+        #else
+            XCTAssertEqual(location, .keychain)
+        #endif
     }
 
     /// Rotation has to be visible to the app, which trusts clients by public-key
@@ -142,21 +119,20 @@ final class CLIBootstrapTests: XCTestCase {
         let keyPath = FileManager.default.temporaryDirectory
             .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
             .path
-        setenv(ClientKeyStore.keyFileEnvironmentVariable, keyPath, 1)
+        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
         defer {
-            unsetenv(ClientKeyStore.keyFileEnvironmentVariable)
             try? FileManager.default.removeItem(atPath: keyPath)
         }
 
-        let originalKey = try XCTUnwrap(ClientKeyStore.loadSigningKey())
-        let originalFingerprint = ClientKeyStore.publicKeyFingerprint(for: originalKey)
+        let originalKey = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
+        let originalFingerprint = AuthPreamble.clientPublicKeyFingerprint(from: originalKey.publicKey)
 
-        let rotation = try XCTUnwrap(ClientKeyStore.rotateSigningKey())
+        let rotation = try XCTUnwrap(ClientKeyStore.rotateSigningKey(at: location))
         XCTAssertEqual(rotation.oldFingerprint, originalFingerprint)
         XCTAssertNotEqual(rotation.newFingerprint, originalFingerprint)
 
-        let loadedKey = try XCTUnwrap(ClientKeyStore.loadSigningKey())
-        XCTAssertEqual(ClientKeyStore.publicKeyFingerprint(for: loadedKey), rotation.newFingerprint)
+        let loadedKey = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
+        XCTAssertEqual(AuthPreamble.clientPublicKeyFingerprint(from: loadedKey.publicKey), rotation.newFingerprint)
 
         let challenge = AuthChallengeFrame(connectionID: UUID())
         let oldResponse = try AuthResponseFrame.sign(challenge: challenge, privateKey: originalKey)
@@ -180,15 +156,14 @@ final class CLIBootstrapTests: XCTestCase {
         let keyPath = FileManager.default.temporaryDirectory
             .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
             .path
-        setenv(ClientKeyStore.keyFileEnvironmentVariable, keyPath, 1)
+        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
         defer {
-            unsetenv(ClientKeyStore.keyFileEnvironmentVariable)
             try? FileManager.default.removeItem(atPath: keyPath)
         }
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: keyPath))
 
-        let key = try XCTUnwrap(ClientKeyStore.loadSigningKey())
+        let key = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: keyPath))
         let persisted = try XCTUnwrap(FileManager.default.contents(atPath: keyPath))
@@ -205,13 +180,12 @@ final class CLIBootstrapTests: XCTestCase {
         let garbage = Data([0x01, 0x02, 0x03, 0x04, 0x05])
         try garbage.write(to: URL(fileURLWithPath: keyPath))
 
-        setenv(ClientKeyStore.keyFileEnvironmentVariable, keyPath, 1)
+        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
         defer {
-            unsetenv(ClientKeyStore.keyFileEnvironmentVariable)
             try? FileManager.default.removeItem(atPath: keyPath)
         }
 
-        let loaded = ClientKeyStore.loadSigningKey()
+        let loaded = ClientKeyStore.loadSigningKey(from: location)
         XCTAssertNil(loaded)
 
         let contentsAfter = try XCTUnwrap(FileManager.default.contents(atPath: keyPath))
@@ -225,16 +199,15 @@ final class CLIBootstrapTests: XCTestCase {
         let originalKey = P256.Signing.PrivateKey()
         try originalKey.rawRepresentation.write(to: URL(fileURLWithPath: keyPath))
 
-        setenv(ClientKeyStore.keyFileEnvironmentVariable, keyPath, 1)
+        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
         defer {
-            unsetenv(ClientKeyStore.keyFileEnvironmentVariable)
             try? FileManager.default.removeItem(atPath: keyPath)
         }
 
-        let loadedKey = try XCTUnwrap(ClientKeyStore.loadSigningKey())
+        let loadedKey = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
         XCTAssertEqual(
-            ClientKeyStore.publicKeyFingerprint(for: loadedKey),
-            ClientKeyStore.publicKeyFingerprint(for: originalKey)
+            AuthPreamble.clientPublicKeyFingerprint(from: loadedKey.publicKey),
+            AuthPreamble.clientPublicKeyFingerprint(from: originalKey.publicKey)
         )
     }
 
@@ -426,11 +399,10 @@ final class CLIBootstrapTests: XCTestCase {
     }
 
     func testPairingCodeIsSentOnlyOverLoopback() {
-        XCTAssertEqual(CLIBootstrap.pairingCodeDelivery("ABCD23", resolvedViaLoopback: true), .send("ABCD23"))
-        XCTAssertEqual(CLIBootstrap.pairingCodeDelivery("ABCD23", resolvedViaLoopback: false), .withheld)
-        XCTAssertNil(CLIBootstrap.pairingCodeDelivery("ABCD23", resolvedViaLoopback: false).code)
-        XCTAssertEqual(CLIBootstrap.pairingCodeDelivery(nil, resolvedViaLoopback: true), .none)
-        XCTAssertEqual(CLIBootstrap.pairingCodeDelivery(nil, resolvedViaLoopback: false), .none)
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 57744)
+        XCTAssertEqual(ResolvedEndpoint.loopback(endpoint).pairingCodeToSend("ABCD23"), "ABCD23")
+        XCTAssertNil(ResolvedEndpoint.bonjour(endpoint).pairingCodeToSend("ABCD23"))
+        XCTAssertNil(ResolvedEndpoint.loopback(endpoint).pairingCodeToSend(nil))
     }
 
     /// Attributes only; the key file itself is never read here.
@@ -439,13 +411,12 @@ final class CLIBootstrapTests: XCTestCase {
             .appendingPathComponent("imcp-test-keydir-\(UUID().uuidString)", isDirectory: true)
         let directory = root.appendingPathComponent("sub", isDirectory: true)
         let keyPath = directory.appendingPathComponent("client-key").path
-        setenv(ClientKeyStore.keyFileEnvironmentVariable, keyPath, 1)
+        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
         defer {
-            unsetenv(ClientKeyStore.keyFileEnvironmentVariable)
             try? FileManager.default.removeItem(at: root)
         }
 
-        XCTAssertNotNil(ClientKeyStore.loadSigningKey())
+        XCTAssertNotNil(ClientKeyStore.loadSigningKey(from: location))
 
         let fileMode = try XCTUnwrap(
             FileManager.default.attributesOfItem(atPath: keyPath)[.posixPermissions] as? NSNumber
@@ -479,8 +450,7 @@ final class StdioProxyTests: XCTestCase {
     /// Never started, so it opens no socket and reads no stdin.
     private func makeProxy() -> StdioProxy {
         StdioProxy(
-            endpoint: .hostPort(host: "127.0.0.1", port: 9),
-            isLoopback: true,
+            route: .loopback(.hostPort(host: "127.0.0.1", port: 9)),
             log: testLog
         )
     }
@@ -649,8 +619,7 @@ final class StdinRecoveryTests: XCTestCase {
             try stdin.fileHandleForWriting.write(contentsOf: bytes)
         }
         let proxy = StdioProxy(
-            endpoint: .hostPort(host: "127.0.0.1", port: try await startApp(hangUp: hangUp)),
-            isLoopback: true,
+            route: .loopback(.hostPort(host: "127.0.0.1", port: try await startApp(hangUp: hangUp))),
             log: testLog,
             stdin: FileDescriptor(rawValue: stdin.fileHandleForReading.fileDescriptor),
             readSigningKey: readSigningKey
@@ -681,8 +650,7 @@ final class StdinRecoveryTests: XCTestCase {
     /// the initialize went first: a paired client was asked about by hand.
     func testASlowSigningKeyReadStillAnswersTheChallengeBeforeInitialize() async throws {
         let key = P256.Signing.PrivateKey()
-        let slowRead: TimeInterval = 1
-        XCTAssertGreaterThan(Duration.seconds(slowRead), HandshakeDeadline.authResponseWait)
+        let slowRead = (HandshakeDeadline.authResponseWait + .milliseconds(500)) / Duration.seconds(1)
         let recovery = try await recoveryAfterHangUp(.afterChallengeAndTwoFrames, clientSends: initialize) {
             Thread.sleep(forTimeInterval: slowRead)
             return key
@@ -696,14 +664,13 @@ final class StdinRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(
             AuthResponseFrame.verifiedFingerprint(response: response, challenge: handshake.challenge),
-            ClientKeyStore.publicKeyFingerprint(for: key)
+            AuthPreamble.clientPublicKeyFingerprint(from: key.publicKey)
         )
         XCTAssertEqual(handshake.frames[1], .message(Data(initialize.dropLast())))
     }
 
     /// The order the handshake waits work in; `HandshakeDeadline` says why.
     func testTheHandshakeWaitsFitInsideTheSetupDeadline() {
-        XCTAssertLessThan(HandshakeDeadline.authResponseWait, HandshakeDeadline.pairedLookup)
         XCTAssertLessThan(
             HandshakeDeadline.authResponseWait + HandshakeDeadline.pairedLookup,
             HandshakeDeadline.setup

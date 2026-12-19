@@ -20,7 +20,6 @@ struct PairedClientStorage: Sendable {
     /// Reads and read-modify-writes of this item, one at a time.
     private let item: KeychainItemQueue<[PairedClient]>
 
-    /// Production uses `production`, the one storage over the real item.
     init(calls: KeychainItemCalls) {
         self.item = KeychainItemQueue(label: Self.keychainService, json: calls)
     }

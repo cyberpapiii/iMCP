@@ -46,7 +46,7 @@ final class LocationTimelineToolTests: XCTestCase {
             peopleReadiness: peopleSwitchedOff(),
             historyStore: store,
             session: { [session] in session! },
-            sampler: LocationSampler(store: store, peopleLoader: { [] }),
+            sampler: LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil }),
             venueLookup: VenueLookup { _, _, _ in
                 [NearbyVenue(name: "Corner Deli", category: "store", meters: 22)]
             },

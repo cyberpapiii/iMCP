@@ -156,8 +156,7 @@ enum LocationHistoryError: Swift.Error, ClientFacingError, Equatable {
         case .unknownPlace(let name):
             return "No place named \"\(name)\". Call location_places for the ones that exist."
         case .ambiguousPerson(let name, let identifiers):
-            return
-                "More than one Find My person is named \"\(name)\". Use one of these identifiers: \(identifiers.joined(separator: ", "))."
+            return LocationSubjectKey.ambiguousName(name, identifiers: identifiers)
         }
     }
 }

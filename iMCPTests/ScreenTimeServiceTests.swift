@@ -62,10 +62,13 @@ final class ScreenTimeServiceTests: XCTestCase {
 /// in full.
 final class ScreenTimeQueryTests: XCTestCase {
     private var path: String!
-    private let start = Date(timeIntervalSinceReferenceDate: 1000)
-    private let end = Date(timeIntervalSinceReferenceDate: 2000)
+    private var start: Date!
+    private var end: Date { start.addingTimeInterval(1000) }
 
     override func setUpWithError() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 2, day: 20)))
+        let midnight = start.timeIntervalSinceReferenceDate
         path = NSTemporaryDirectory() + "knowledge-\(UUID().uuidString).db"
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
@@ -76,18 +79,18 @@ final class ScreenTimeQueryTests: XCTestCase {
             CREATE TABLE ZSTRUCTUREDMETADATA (Z_PK INTEGER PRIMARY KEY,
               Z_DKDIGITALHEALTHMETADATAKEY__WEBDOMAIN TEXT);
             INSERT INTO ZOBJECT (ZSTREAMNAME, ZVALUESTRING, ZSTARTDATE, ZENDDATE) VALUES
-              ('/app/usage', 'com.example.app', 900, 1100),
-              ('/app/usage', 'com.example.app', 1500, 1600),
-              ('/app/usage', 'com.example.app', 1900, 2500),
-              ('/app/usage', 'com.example.app', 100, 200),
-              ('/app/usage', 'com.example.app', 2000, 2100);
+              ('/app/usage', 'com.example.app', \(midnight - 100), \(midnight + 100)),
+              ('/app/usage', 'com.example.app', \(midnight + 500), \(midnight + 600)),
+              ('/app/usage', 'com.example.app', \(midnight + 900), \(midnight + 1500)),
+              ('/app/usage', 'com.example.app', \(midnight - 900), \(midnight - 800)),
+              ('/app/usage', 'com.example.app', \(midnight + 1000), \(midnight + 1100));
             INSERT INTO ZSTRUCTUREDMETADATA (Z_PK, Z_DKDIGITALHEALTHMETADATAKEY__WEBDOMAIN)
               VALUES (1, 'example.com');
             INSERT INTO ZOBJECT (ZSTREAMNAME, ZSTARTDATE, ZENDDATE, ZSTRUCTUREDMETADATA)
-              VALUES ('/app/webUsage', 900, 1100, 1);
+              VALUES ('/app/webUsage', \(midnight - 100), \(midnight + 100), 1);
             INSERT INTO ZOBJECT (ZSTREAMNAME, ZVALUEINTEGER, ZSTARTDATE, ZENDDATE) VALUES
-              ('/display/isBacklit', 1, 900, 1100),
-              ('/display/isBacklit', 1, 1900, 2500);
+              ('/display/isBacklit', 1, \(midnight - 100), \(midnight + 100)),
+              ('/display/isBacklit', 1, \(midnight + 900), \(midnight + 1500));
             """
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
     }
@@ -113,8 +116,11 @@ final class ScreenTimeQueryTests: XCTestCase {
             end: end,
             limit: 10
         )
-        XCTAssertFalse(rows.isEmpty)
-        XCTAssertEqual(rows.compactMap { $0.objectValue?["totalSeconds"]?.intValue }.reduce(0, +), 300)
+        XCTAssertEqual(rows.count, 1)
+        let day = try XCTUnwrap(rows.first?.objectValue)
+        XCTAssertEqual(day["date"]?.stringValue, "2024-02-20")
+        XCTAssertEqual(day["totalSeconds"]?.intValue, 300)
+        XCTAssertEqual(day["sessions"]?.intValue, 3)
     }
 
     func testWebUsageClipsSessionsToTheRange() throws {
@@ -133,7 +139,11 @@ final class ScreenTimeQueryTests: XCTestCase {
             start: start,
             end: end
         )
-        XCTAssertFalse(rows.isEmpty)
-        XCTAssertEqual(rows.compactMap { $0.objectValue?["activeSeconds"]?.intValue }.reduce(0, +), 200)
+        XCTAssertEqual(rows.count, 1)
+        let day = try XCTUnwrap(rows.first?.objectValue)
+        XCTAssertEqual(day["date"]?.stringValue, "2024-02-20")
+        XCTAssertEqual(day["activeSeconds"]?.intValue, 200)
+        XCTAssertEqual(day["firstOn"]?.stringValue, start.localISO8601)
+        XCTAssertEqual(day["lastOff"]?.stringValue, end.localISO8601)
     }
 }

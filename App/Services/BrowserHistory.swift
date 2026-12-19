@@ -197,8 +197,6 @@ final class BrowserHistoryService: Service {
                 conditions.append("\(timeColumn) < ?")
                 bindings.append(.double(browser.timestamp(from: endDate)))
             }
-            // Filter by search term in SQL so LIMIT applies to matching rows,
-            // not just the newest rows (which client-side filtering would miss).
             if let searchTerm {
                 conditions.append(
                     "(\(urlColumn) LIKE ? ESCAPE '\\' OR \(titleColumn) LIKE ? ESCAPE '\\')"

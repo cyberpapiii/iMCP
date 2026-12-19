@@ -311,6 +311,10 @@ falls back to [Bonjour][bonjour] discovery ("\_mcp.\_tcp", domain "local").
 Loopback is the reliable path, and the reason is annoying. macOS gates Bonjour
 resolution behind the Local Network privacy permission, and a background daemon
 like the CLI never gets prompted for it.
+The CLI sends a pairing code only when it connects through the verified
+endpoint file. If it finds the app through Bonjour, it withholds the code
+and you can approve the client in the app.
+
 The CLI reads requests from MCP clients on `stdin` and relays them to the app.
 Responses come back from the app and go out on `stdout`.
 See [`StdioProxy`](CLI/StdioProxy.swift)

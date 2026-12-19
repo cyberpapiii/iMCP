@@ -9,8 +9,8 @@ struct LocationDataLifecycle: Sendable {
     let readiness: FindMyPeopleReadiness
     let bootstrap: FindMyPeopleBootstrap
     /// The signed-in user's iPhones, and which one the history follows.
-    var phones: @Sendable () async -> [TrackablePhone] = { [] }
-    var trackedPhone: TrackedPhoneChoice = .saved
+    let phones: @Sendable () async -> [TrackablePhone]
+    let trackedPhone: TrackedPhoneChoice
 
     // MARK: - Recorded history
 

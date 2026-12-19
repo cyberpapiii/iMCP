@@ -81,7 +81,7 @@ fi
 
 echo
 echo "Keychain access"
-if codesign -d --entitlements - "${INSTALL_APP}" 2>/dev/null | grep -q keychain-access-groups; then
+if codesign -d --entitlements - "${INSTALL_APP}" 2>/dev/null | grep keychain-access-groups >/dev/null; then
   pass "the bundle claims a keychain access group"
 else
   fail "no keychain-access-groups entitlement -- secrets fall back to the file keychain and macOS will prompt"

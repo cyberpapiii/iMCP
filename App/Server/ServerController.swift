@@ -35,8 +35,10 @@ final class ServerController: ObservableObject {
         }
     }()
 
+    var enabledServiceIDs: Set<String> { Set(serviceSwitches.filter(\.isEnabled).map(\.id)) }
+
     var isLocationEnabled: Bool {
-        serviceSwitches.contains { $0.entry.isLocation && $0.isEnabled }
+        serviceSwitches.contains { $0.entry.kind == .location && $0.isEnabled }
     }
 
     /// `entries` are the services whose lifecycle follows their switches.
@@ -104,7 +106,7 @@ final class ServerController: ObservableObject {
 
     /// The snapshot is taken now, at the write, and applied in its turn.
     private func applyServiceEnablement() {
-        let enabled = Set(serviceSwitches.filter(\.isEnabled).map(\.id))
+        let enabled = enabledServiceIDs
         enqueue { [weak self] in
             guard let self, enabled != self.appliedServiceIDs else { return }
             let previous = self.appliedServiceIDs

@@ -1191,15 +1191,6 @@ final class ICloudSessionRenewalTests: XCTestCase {
         ])!
     }
 
-    /// Returns once the Keychain has been asked for more than `count` reads.
-    private func waitForLoads(beyond count: Int, of keychain: InMemoryKeychainItem) async throws {
-        let deadline = Date().addingTimeInterval(5)
-        while keychain.loads <= count {
-            guard Date() < deadline else { return XCTFail("the read never started") }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     /// A cookie write and Find My's password page both rewrite the stored
     /// record. Each reads the record and saves its change in one Keychain
     /// call, so a cookie write whose read was in flight when the guard was
@@ -1227,7 +1218,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let loadsBefore = keychain.loads
         keychain.loadGate = readGate
         let cookieWrite = Task { await client.persistRotatedCookies() }
-        try await waitForLoads(beyond: loadsBefore, of: keychain)
+        await keychain.waitForLoads(loadsBefore + 1)
         await atHook.open()
         // The guard's write queues behind the cookie write's held read.
         try await Task.sleep(for: .milliseconds(50))

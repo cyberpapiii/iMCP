@@ -41,8 +41,8 @@ enum CLIBootstrap {
         return "iMCP is running, but no services are on. Turn one on in the menu bar."
     }
 
-    static func connectionTimeoutNotice(isLoopback: Bool) -> String {
-        if isLoopback {
+    static func connectionTimeoutNotice(for route: ResolvedEndpoint) -> String {
+        if case .loopback = route {
             return "Could not connect to iMCP on this Mac. Open iMCP from the menu bar."
         }
         return """
@@ -67,102 +67,45 @@ enum CLIBootstrap {
 
     // MARK: - Pairing code
 
-    enum PairingCodeResolution: Equatable {
-        case none
-        case value(String)
-        case conflict
-    }
-
-    enum PairingCodeDelivery: Equatable {
-        case none
-        case send(String)
-        /// There is a code, but the app was found by its Bonjour name.
-        case withheld
-
-        var code: String? {
-            if case .send(let code) = self { return code }
-            return nil
-        }
-    }
-
-    /// The pairing code is a bearer secret and the preamble does not
-    /// authenticate the app to the CLI. It goes only to the listener named by
-    /// the owner-only endpoint file whose pid passed the code-signature
-    /// check, never to a service chosen by its Bonjour name.
-    static func pairingCodeDelivery(_ code: String?, resolvedViaLoopback: Bool) -> PairingCodeDelivery {
-        guard let code else { return .none }
-        return resolvedViaLoopback ? .send(code) : .withheld
-    }
-
     static let withheldPairingCodeNotice =
         "Not sending the pairing code: iMCP was found by Bonjour, not its endpoint file. Approve this client in iMCP instead."
 
-    /// Resolves `--pair` vs `IMCP_PAIR_CODE` after validation. Disagreeing
-    /// sources are `.conflict` so callers can fail closed without preferring env.
-    static func pairingCodeResolution(environmentCode: String?, argumentCode: String?) -> PairingCodeResolution {
-        let environment = emptyToNil(environmentCode)
-        let argument = emptyToNil(argumentCode)
-        switch (environment, argument) {
-        case (nil, nil):
-            return .none
-        case (let environment?, nil):
-            return .value(validatedPairingCode(environment, source: PairingCode.environmentVariable))
-        case (nil, let argument?):
-            return .value(validatedPairingCode(argument, source: PairingCode.flag))
-        case (let environment?, let argument?):
-            let validatedEnvironment = validatedPairingCode(environment, source: PairingCode.environmentVariable)
-            let validatedArgument = validatedPairingCode(argument, source: PairingCode.flag)
-            if validatedEnvironment != validatedArgument {
-                return .conflict
+    enum PairingCodeError: Error, CustomStringConvertible {
+        case missingArgument
+        case invalid(source: String)
+        case conflict
+
+        var description: String {
+            switch self {
+            case .missingArgument: return "\(PairingCode.flag) requires a pairing code"
+            case .invalid(let source): return "\(source) must be \(PairingCode.formatDescription)"
+            case .conflict: return "\(PairingCode.flag) and \(PairingCode.environmentVariable) disagree"
             }
-            return .value(validatedEnvironment)
         }
     }
 
-    static func resolvedPairingCode(from arguments: [String] = CommandLine.arguments) -> String? {
-        let environmentCode: String?
-        if let raw = ProcessInfo.processInfo.environment[PairingCode.environmentVariable], !raw.isEmpty {
-            environmentCode = raw
-        } else {
-            environmentCode = nil
+    static func resolvedPairingCode(from arguments: [String], environment: [String: String]) throws -> String? {
+        func validate(_ raw: String, source: String) throws -> String {
+            let normalized = PairingCode.normalize(raw)
+            guard PairingCode.isValid(normalized) else { throw PairingCodeError.invalid(source: source) }
+            return normalized
         }
 
-        let argumentCode: String?
-        if let pairFlagIndex = arguments.firstIndex(of: PairingCode.flag) {
-            let valueIndex = arguments.index(after: pairFlagIndex)
-            guard valueIndex < arguments.count, !arguments[valueIndex].isEmpty else {
-                fputs("error: \(PairingCode.flag) requires a pairing code\n", stderr)
-                exit(1)
+        let argument = try arguments.firstIndex(of: PairingCode.flag).map { index in
+            guard let code = arguments.dropFirst(index + 1).first, !code.isEmpty else {
+                throw PairingCodeError.missingArgument
             }
-            argumentCode = arguments[valueIndex]
-        } else {
-            argumentCode = nil
-        }
-
-        switch pairingCodeResolution(environmentCode: environmentCode, argumentCode: argumentCode) {
-        case .none:
-            return nil
-        case .value(let code):
             return code
-        case .conflict:
-            fputs("error: \(PairingCode.flag) and \(PairingCode.environmentVariable) disagree\n", stderr)
-            exit(1)
         }
-    }
-
-    /// A bad code fails here instead of being silently dropped at sign time.
-    private static func validatedPairingCode(_ code: String, source: String) -> String {
-        let normalized = PairingCode.normalize(code)
-        guard PairingCode.isValid(normalized) else {
-            fputs("error: \(source) must be \(PairingCode.formatDescription)\n", stderr)
-            exit(1)
+        let variable = PairingCode.environmentVariable
+        let environmentCode: String? = try environment[variable].flatMap { raw in
+            guard !raw.isEmpty else { return nil }
+            return try validate(raw, source: variable)
         }
-        return normalized
-    }
-
-    private static func emptyToNil(_ value: String?) -> String? {
-        guard let value, !value.isEmpty else { return nil }
-        return value
+        guard let argument else { return environmentCode }
+        let code = try validate(argument, source: PairingCode.flag)
+        if let environmentCode, environmentCode != code { throw PairingCodeError.conflict }
+        return code
     }
 
     // MARK: - Launching the app
@@ -206,7 +149,7 @@ enum CLIBootstrap {
                 fputs("error: could not load signing key\n", stderr)
                 exit(1)
             }
-            print(ClientKeyStore.publicKeyFingerprint(for: signingKey))
+            print(AuthPreamble.clientPublicKeyFingerprint(from: signingKey.publicKey))
             exit(0)
         }
 
