@@ -25,7 +25,7 @@ public struct Tool: Sendable {
         annotations: MCP.Tool.Annotations,
         implementation: @Sendable @escaping ([String: Value]) async throws -> ToolResult
     ) {
-        self.init(name: name, description: description, inputSchema: Self.inputSchema(arguments),
+        self.init(name: name, description: description, arguments: arguments,
                   annotations: annotations, result: implementation)
     }
 
@@ -36,7 +36,7 @@ public struct Tool: Sendable {
         annotations: MCP.Tool.Annotations,
         implementation: @Sendable @escaping ([String: Value]) async throws -> Value
     ) {
-        self.init(name: name, description: description, inputSchema: Self.inputSchema(arguments),
+        self.init(name: name, description: description, arguments: arguments,
                   annotations: annotations, result: { input in try Self.encodeJSON(try await implementation(input)) })
     }
 
@@ -50,7 +50,7 @@ public struct Tool: Sendable {
         self.init(
             name: name,
             description: description,
-            inputSchema: Self.inputSchema(arguments),
+            arguments: arguments,
             annotations: annotations,
             result: { input in try Self.encodeJSON(try await implementation(input)) }
         )
@@ -70,33 +70,39 @@ public struct Tool: Sendable {
     private init(
         name: String,
         description: String,
-        inputSchema: JSONSchema,
+        arguments: [any ToolArgumentDeclaration],
         annotations: MCP.Tool.Annotations,
         result implementation: @Sendable @escaping ([String: Value]) async throws -> ToolResult
     ) {
         self.name = name
         self.description = description
-        self.inputSchema = inputSchema
+        self.inputSchema = Self.inputSchema(arguments)
+        self.arguments = arguments
+        accepted = Set(arguments.flatMap { $0.properties.map(\.key) + $0.aliases })
         self.annotations = annotations
         self.implementation = implementation
     }
 
+    private let accepted: Set<String>
+    private let arguments: [any ToolArgumentDeclaration]
+    private var activation: (@Sendable () async throws -> Void)?
+
     func preceded(by step: @Sendable @escaping () async throws -> Void) -> Tool {
-        let implementation = self.implementation
-        return Tool(
-            name: name,
-            description: description,
-            inputSchema: inputSchema,
-            annotations: annotations,
-            result: { input in
-                try await step()
-                return try await implementation(input)
-            }
-        )
+        var copy = self
+        copy.activation = step
+        return copy
     }
 
     public func callAsFunction(_ input: [String: Value]) async throws -> ToolResult {
-        try await implementation(input)
+        if let extra = input.keys.first(where: { !accepted.contains($0) }) {
+            throw ToolInputError("Unknown argument: \(extra.prefix(80))")
+        }
+        if let activation {
+            for argument in arguments { try argument.validate(input) }
+            try await activation()
+        }
+        try Task.checkCancellation()
+        return try await implementation(input)
     }
 
     private static func encodeJSON<T: Encodable>(_ value: T) throws -> ToolResult {

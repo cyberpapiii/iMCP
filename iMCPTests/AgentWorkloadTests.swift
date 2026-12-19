@@ -153,3 +153,14 @@ extension AgentWorkloadTests {
         do { try await task.value; XCTFail() } catch is CancellationError {}
     }
 }
+
+extension AgentWorkloadTests {
+    func testRejectBeforeGrant() async throws {
+        let tool = FixtureService().tools[0].preceded { throw ToolFailure("Attempted grant") }
+        for input: [String: Value] in [["limti": 1], ["limit": "invalid"]] {
+            do { _ = try await tool(input); XCTFail() } catch is ToolInputError {}
+        }
+        let entry = ServiceEntry(service: FixtureService(), kind: .utilities, enabledKey: "unused", defaultEnabled: true)
+        XCTAssertThrowsError(try ToolCatalog(entries: [entry, entry]))
+    }
+}

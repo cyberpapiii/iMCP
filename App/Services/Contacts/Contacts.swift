@@ -75,7 +75,7 @@ final class ContactsService: Service {
                 "identifier",
                 .string(description: "Identifier of the contact to update: the @id value contacts_search returns")
             )
-        ]
+        ], aliases: ["@id"]
     ) { arguments in
         for key in ["@id", "identifier"] {
             if case let .string(identifier) = arguments[key], !identifier.isEmpty {

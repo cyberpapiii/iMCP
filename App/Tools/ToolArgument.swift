@@ -15,14 +15,18 @@ import MCP
 struct ToolArgument<Output>: ToolArgumentDeclaration {
     let properties: [(key: String, schema: JSONSchema)]
     let requiredKeys: [String]
+    let aliases: [String]
+    func validate(_ input: [String: Value]) throws { _ = try read(input) }
     private let read: @Sendable ([String: Value]) throws -> Output
 
     init(
         properties: [(key: String, schema: JSONSchema)],
         required: [String] = [],
+        aliases: [String] = [],
         read: @escaping @Sendable ([String: Value]) throws -> Output
     ) {
         self.properties = properties
+        self.aliases = aliases
         self.requiredKeys = required
         self.read = read
     }
@@ -46,13 +50,15 @@ struct ToolArgument<Output>: ToolArgumentDeclaration {
 
     func map<T>(_ transform: @escaping @Sendable (Output) throws -> T) -> ToolArgument<T> {
         let read = self.read
-        return ToolArgument<T>(properties: properties, required: requiredKeys) { try transform(read($0)) }
+        return ToolArgument<T>(properties: properties, required: requiredKeys, aliases: aliases) { try transform(read($0)) }
     }
 }
 
 /// What `Tool` needs from an argument to write its input schema.
 protocol ToolArgumentDeclaration: Sendable {
     var properties: [(key: String, schema: JSONSchema)] { get }
+    var aliases: [String] { get }
+    func validate(_ input: [String: Value]) throws
     var requiredKeys: [String] { get }
 }
 
@@ -94,20 +100,6 @@ func presentArgument(_ arguments: [String: Value], _ key: String) -> Value? {
 }
 
 extension Value {
-    /// A JSON number as a `Double`, whether the client sent `40` or `40.0`.
-    ///
-    /// The SDK decodes `40` as `.int` and `doubleValue` answers nil for it, so
-    /// a tool that reads `doubleValue` silently falls back to its default
-    /// whenever a caller passes a whole number. Every numeric tool argument
-    /// reads this instead.
-    public var numberValue: Double? {
-        switch self {
-        case .double(let value): return value
-        case .int(let value): return Double(value)
-        default: return nil
-        }
-    }
-
     /// A whole JSON number as an `Int`, whether the client sent `40` or `40.0`.
     ///
     /// Fractional, non-finite, and out-of-range numbers answer nil. `Int(_:)`
@@ -462,7 +454,7 @@ extension ToolArgument {
     ) -> Self where Output == ParsedDate? {
         Self(
             properties: [(key, .string(description: description, format: .dateTime))],
-            required: isRequired ? [key] : []
+            required: isRequired ? [key] : [], aliases: alias.map { [$0] } ?? []
         ) { arguments in
             let keys = [key] + (alias.map { [$0] } ?? [])
             guard let present = keys.lazy.compactMap({ presentArgument(arguments, $0) }).first else { return nil }
@@ -482,7 +474,7 @@ extension ToolArgument {
     ) -> Self where Output == DateWindow {
         let start = ToolArgument<ParsedDate?>.date(startKey, description: startDescription, alias: aliases?.start)
         let end = ToolArgument<ParsedDate?>.date(endKey, description: endDescription, alias: aliases?.end)
-        return Self(properties: start.properties + end.properties) { arguments in
+        return Self(properties: start.properties + end.properties, aliases: start.aliases + end.aliases) { arguments in
             let window = DateWindow(start: try start(arguments)?.asStart(), end: try end(arguments)?.asEnd())
             if let from = window.start, let to = window.end, from >= to {
                 throw ToolInputError.startNotBeforeEnd(startKey, endKey)

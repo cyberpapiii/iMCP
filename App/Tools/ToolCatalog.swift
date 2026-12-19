@@ -22,7 +22,7 @@ struct ToolCatalog: Sendable {
         for definition in definitions {
             let toolName = definition.localTool.name
             if byName[toolName] != nil {
-                Logger.server.error("Duplicate tool name in registry: \(toolName)")
+                throw ToolFailure("Duplicate tool name in registry: \(toolName)")
             } else {
                 byName[toolName] = definition
             }
@@ -51,6 +51,8 @@ struct ToolCatalog: Sendable {
         }
         return definitions
     }
+
+    func contains(_ name: String) -> Bool { byName[name] != nil }
 
     func tools(enabled enabledServiceIDs: Set<String>) -> [MCP.Tool] {
         definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map(\.mcpTool)
@@ -96,10 +98,11 @@ struct ToolCatalog: Sendable {
     /// What a failed call sends back. Only `ClientFacingError` text crosses;
     /// the rest stays in the log.
     static func errorResult(for error: Error, toolName: String) -> CallTool.Result {
-        Logger.server.error("Error executing tool \(toolName): \(error.localizedDescription)")
+        let kind = error is ToolInputError ? "invalid_input" : error is ExecutionBudget.Busy ? "busy" : error is CancellationError ? "cancelled" : "execution"
+        Logger.server.error("Tool failed: \(kind, privacy: .public)")
         return CallTool.Result(
             content: [.text(sanitizedToolErrorMessage(for: error))],
-            isError: true
+            isError: true, meta: ["imcp.app/error": .string(kind)]
         )
     }
 

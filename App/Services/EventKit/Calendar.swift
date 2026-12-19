@@ -46,7 +46,7 @@ private let eventsFetchEnd = ToolArgument<ParsedDate?>.date(
         "End date/time (defaults to one week from startDate; one day if startDate is date-only). \(ArgumentDescription.localTimeAssumed)",
     alias: "end"
 )
-private let eventsFetchWindow = ToolArgument(properties: eventsFetchStart.properties + eventsFetchEnd.properties) {
+private let eventsFetchWindow = ToolArgument(properties: eventsFetchStart.properties + eventsFetchEnd.properties, aliases: eventsFetchStart.aliases + eventsFetchEnd.aliases) {
     try calendarEventsFetchWindow(from: $0)
 }
 
@@ -192,7 +192,7 @@ struct EventFields {
         let documented: [any ToolArgumentDeclaration] = [
             title, start, end, calendar, location, notes, url, isAllDay, availability, alarms,
         ]
-        return ToolArgument(properties: documented.flatMap(\.properties), required: required) { arguments in
+        return ToolArgument(properties: documented.flatMap(\.properties), required: required, aliases: documented.flatMap(\.aliases)) { arguments in
             EventFields(
                 title: try title(arguments),
                 isAllDay: try isAllDay(arguments),

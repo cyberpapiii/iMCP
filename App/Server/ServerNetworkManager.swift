@@ -507,12 +507,13 @@ actor ServerNetworkManager {
                         isError: true
                     )
                 case .enabled(let catalog, let services):
+                    guard catalog.contains(params.name) else { throw MCPError.invalidParams("Unknown tool") }
                     let definition = try catalog.callable(named: params.name, enabled: services)
                     let result = try await self.execute(definition, arguments: params.arguments ?? [:], id: connectionID)
                     Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
                     return result
                 }
-            } catch {
+            } catch let error as MCPError { throw error } catch {
                 return ToolCatalog.errorResult(for: error, toolName: params.name)
             }
         }
