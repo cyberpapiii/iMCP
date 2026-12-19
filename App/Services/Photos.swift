@@ -142,7 +142,11 @@ final class PhotoService: Service {
         "favorites",
         description: "Keep only assets whose favorite flag equals this value"
     )
-    private static let includePlaces = ToolArgument.bool("includePlaceNames", description: "Set false to skip reverse geocoding and return coordinates only for locations.", default: true)
+    private static let includePlaces = ToolArgument.bool(
+        "includePlaceNames",
+        description: "Set false to skip reverse geocoding and return coordinates only for locations.",
+        default: true
+    )
     private static let albumID = ToolArgument.text(
         "albumId",
         description: "Restrict the search to a single album, by its identifier (as returned by photos_albums)"

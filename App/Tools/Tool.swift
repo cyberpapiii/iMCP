@@ -25,8 +25,13 @@ public struct Tool: Sendable {
         annotations: MCP.Tool.Annotations,
         implementation: @Sendable @escaping ([String: Value]) async throws -> ToolResult
     ) {
-        self.init(name: name, description: description, arguments: arguments,
-                  annotations: annotations, result: implementation)
+        self.init(
+            name: name,
+            description: description,
+            arguments: arguments,
+            annotations: annotations,
+            result: implementation
+        )
     }
 
     init(
@@ -36,8 +41,13 @@ public struct Tool: Sendable {
         annotations: MCP.Tool.Annotations,
         implementation: @Sendable @escaping ([String: Value]) async throws -> Value
     ) {
-        self.init(name: name, description: description, arguments: arguments,
-                  annotations: annotations, result: { input in try Self.encodeJSON(try await implementation(input)) })
+        self.init(
+            name: name,
+            description: description,
+            arguments: arguments,
+            annotations: annotations,
+            result: { input in try Self.encodeJSON(try await implementation(input)) }
+        )
     }
 
     init<T: Encodable>(
@@ -81,6 +91,13 @@ public struct Tool: Sendable {
         accepted = Set(arguments.flatMap { $0.properties.map(\.key) + $0.aliases })
         self.annotations = annotations
         self.implementation = implementation
+    }
+
+    private(set) var supportsTasks = false
+    func taskOptional() -> Tool {
+        var copy = self
+        copy.supportsTasks = true
+        return copy
     }
 
     private(set) var output: Value?

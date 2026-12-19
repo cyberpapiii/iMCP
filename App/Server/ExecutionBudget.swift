@@ -31,6 +31,8 @@ struct ExecutionBudget {
     }
 
     struct Busy: ClientFacingError {
-        var errorDescription: String? { "iMCP is busy. This call did not start. Retry after an outstanding call finishes." }
+        var errorDescription: String? {
+            "iMCP is busy. This call did not start. Retry after an outstanding call finishes."
+        }
     }
 }

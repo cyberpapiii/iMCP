@@ -216,7 +216,9 @@ final class NotesService: Service {
                     continuation.resume(with: Result { try Self.executeAppleScript(source) })
                 }
             }
-        } onCancel: { _ = start.claim() }
+        } onCancel: {
+            _ = start.claim()
+        }
     }
 
     private static func executeAppleScript(_ source: String) throws -> NSAppleEventDescriptor {

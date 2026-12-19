@@ -20,9 +20,22 @@ actor MCPConnectionManager {
     private let connectionID: UUID
     private let server: MCP.Server
     private let transport: NWConnectionTransport
+    private let tasks: TaskManager?
+    private static func makeTasks() -> TaskManager {
+        TaskManager(
+            configuration: .init(
+                defaultTimeToLive: .seconds(360),
+                maximumTimeToLive: .seconds(360),
+                maximumActiveTasks: 2,
+                maximumActiveTasksPerPrincipal: 2,
+                sendsStatusNotifications: false
+            )
+        )
+    }
     private let hooks: ConnectionHooks
 
-    init(connectionID: UUID, connection: NWConnection, hooks: ConnectionHooks) {
+    init(connectionID: UUID, connection: NWConnection, hooks: ConnectionHooks, supportsTasks: Bool) {
+        tasks = supportsTasks ? Self.makeTasks() : nil
         self.connectionID = connectionID
         self.hooks = hooks
         let transport = NWConnectionTransport(
@@ -40,9 +53,12 @@ actor MCPConnectionManager {
             ),
             configuration: .init(
                 protocolVersions: Version.stateless + Version.handshake,
-                cacheHints: ["server/discover": CacheHint(timeToLive: .seconds(60), scope: .private),
-                             "tools/list": CacheHint(timeToLive: .seconds(5), scope: .private)],
-                maximumSubscriptionStreams: 8, maximumSubscriptionStreamsPerPrincipal: 8
+                cacheHints: [
+                    "server/discover": CacheHint(timeToLive: .seconds(60), scope: .private),
+                    "tools/list": CacheHint(timeToLive: .seconds(5), scope: .private),
+                ],
+                maximumSubscriptionStreams: 8,
+                maximumSubscriptionStreamsPerPrincipal: 8
             ),
             admissionCheck: { context in
                 guard context.isStateless || context.method == "initialize" else { return }
@@ -55,6 +71,7 @@ actor MCPConnectionManager {
     }
 
     func start() async throws {
+        if let tasks { await server.serveTasks(with: tasks) }
         await hooks.serve(server)
         try await server.start(transport: transport)
     }
@@ -73,9 +90,17 @@ actor MCPConnectionManager {
         }
     }
 
+    func cancelTasks() async {
+        guard let tasks, let records = try? await tasks.store.records(owner: nil) else { return }
+        for record in records where !record.status.isTerminal {
+            _ = try? await tasks.cancel(id: record.id)
+        }
+    }
+
     /// Closes the connection. The transport reports it through `hooks.closed`.
     func stop() async {
         await server.stop()
+        await cancelTasks()
         // The server reaches the transport only once it has started; a
         // connection stopped before that still has to be closed.
         await transport.disconnect()

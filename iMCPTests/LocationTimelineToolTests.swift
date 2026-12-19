@@ -66,7 +66,7 @@ final class LocationTimelineToolTests: XCTestCase {
     }
 
     func testCompactPages() async throws {
-        _ = try await store.record((1...100).map { sample(minutesAgo: Double($0)) })
+        _ = try await store.record((1 ... 100).map { sample(minutesAgo: Double($0)) })
         let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })
         let full = try await tool([:])
         let compact = try await tool(["compact": .bool(true)])

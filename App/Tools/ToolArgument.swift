@@ -50,7 +50,9 @@ struct ToolArgument<Output>: ToolArgumentDeclaration {
 
     func map<T>(_ transform: @escaping @Sendable (Output) throws -> T) -> ToolArgument<T> {
         let read = self.read
-        return ToolArgument<T>(properties: properties, required: requiredKeys, aliases: aliases) { try transform(read($0)) }
+        return ToolArgument<T>(properties: properties, required: requiredKeys, aliases: aliases) {
+            try transform(read($0))
+        }
     }
 }
 
@@ -454,7 +456,8 @@ extension ToolArgument {
     ) -> Self where Output == ParsedDate? {
         Self(
             properties: [(key, .string(description: description, format: .dateTime))],
-            required: isRequired ? [key] : [], aliases: alias.map { [$0] } ?? []
+            required: isRequired ? [key] : [],
+            aliases: alias.map { [$0] } ?? []
         ) { arguments in
             let keys = [key] + (alias.map { [$0] } ?? [])
             guard let present = keys.lazy.compactMap({ presentArgument(arguments, $0) }).first else { return nil }

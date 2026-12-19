@@ -36,14 +36,16 @@ struct ToolCatalog: Sendable {
             for tool in entry.service.callableTools(using: entry.activation) {
                 definitions.append(
                     ToolDefinition(
-                        kind: entry.kind, serviceID: entry.id,
+                        kind: entry.kind,
+                        serviceID: entry.id,
                         serviceName: entry.name,
                         localTool: tool,
                         mcpTool: .init(
                             name: tool.name,
                             description: tool.description,
                             inputSchema: try Value(encoding: tool.inputSchema),
-                            annotations: tool.annotations
+                            annotations: tool.annotations,
+                            execution: tool.supportsTasks ? .taskOptional : nil
                         )
                     )
                 )
@@ -54,9 +56,10 @@ struct ToolCatalog: Sendable {
 
     func contains(_ name: String) -> Bool { byName[name] != nil }
 
-    func tools(enabled enabledServiceIDs: Set<String>, modern: Bool = false) -> [MCP.Tool] {
+    func tools(enabled enabledServiceIDs: Set<String>, modern: Bool = false, tasks: Bool = false) -> [MCP.Tool] {
         definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map { definition in
             var listed = definition.mcpTool
+            if !tasks { listed.execution = nil }
             if modern { listed.outputSchema = definition.localTool.output }
             return listed
         }
@@ -108,11 +111,15 @@ struct ToolCatalog: Sendable {
     /// What a failed call sends back. Only `ClientFacingError` text crosses;
     /// the rest stays in the log.
     static func errorResult(for error: Error, toolName: String) -> CallTool.Result {
-        let kind = error is ToolInputError ? "invalid_input" : error is ExecutionBudget.Busy ? "busy" : error is CancellationError ? "cancelled" : "execution"
+        let kind =
+            error is ToolInputError
+            ? "invalid_input"
+            : error is ExecutionBudget.Busy ? "busy" : error is CancellationError ? "cancelled" : "execution"
         Logger.server.error("Tool failed: \(kind, privacy: .public)")
         return CallTool.Result(
             content: [.text(sanitizedToolErrorMessage(for: error))],
-            isError: true, meta: ["imcp.app/error": .string(kind)]
+            isError: true,
+            meta: ["imcp.app/error": .string(kind)]
         )
     }
 

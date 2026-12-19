@@ -25,7 +25,8 @@ struct ToolMetrics: Sendable {
         let bucket = [1, 10, 100, 1000, 10000].firstIndex { elapsed < .milliseconds($0) } ?? 5
         latency[bucket] += 1
         if calls.isMultiple(of: 256) {
-            let summary = "calls=\(calls) failed=\(failed) cancelled=\(cancelled) busy=\(busy) peak=\(highWater) bytes=\(payloadBytes) latency=\(latency)"
+            let summary =
+                "calls=\(calls) failed=\(failed) cancelled=\(cancelled) busy=\(busy) peak=\(highWater) bytes=\(payloadBytes) latency=\(latency)"
             Logger.server.debug("Tool totals: \(summary, privacy: .public)")
         }
     }

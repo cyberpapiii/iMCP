@@ -91,7 +91,7 @@ final class ShortcutsService: Service {
             )
         ) { arguments in
             try await self.runShortcut(name: try Self.name(arguments), input: try Self.input(arguments))
-        }
+        }.taskOptional()
     }
 
     /// `subject` names the run in the log and in the failure a client reads.
@@ -121,28 +121,30 @@ final class ShortcutsService: Service {
 
         do {
             try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            try await withDeadline(
-                limit,
-                throwing: timeoutError,
-                onTimeout: {
-                    if process.isRunning { process.terminate() }
+                try Task.checkCancellation()
+                try await withDeadline(
+                    limit,
+                    throwing: timeoutError,
+                    onTimeout: {
+                        if process.isRunning { process.terminate() }
+                    }
+                ) { report in
+                    process.terminationHandler = { _ in report(.success(())) }
+                    do {
+                        try Task.checkCancellation()
+                        try process.run()
+                        if Task.isCancelled && process.isRunning { process.terminate() }
+                    } catch {
+                        report(.failure(error))
+                        return
+                    }
+                    if !process.isRunning {
+                        report(.success(()))
+                    }
                 }
-            ) { report in
-                process.terminationHandler = { _ in report(.success(())) }
-                do {
-                    try Task.checkCancellation()
-                    try process.run()
-                    if Task.isCancelled && process.isRunning { process.terminate() }
-                } catch {
-                    report(.failure(error))
-                    return
-                }
-                if !process.isRunning {
-                    report(.success(()))
-                }
+            } onCancel: {
+                if process.isRunning { process.terminate() }
             }
-            } onCancel: { if process.isRunning { process.terminate() } }
             try Task.checkCancellation()
         } catch {
             if !errorBuffer.value().isEmpty {
