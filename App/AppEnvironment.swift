@@ -12,6 +12,7 @@ enum HostMode {
     case testHost
 
     static let current: HostMode =
+        Bundle.main.bundleIdentifier == "co.dododo.iMCP.fixture" ||
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .testHost : .app
 }
 

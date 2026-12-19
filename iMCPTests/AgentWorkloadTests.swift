@@ -1,0 +1,67 @@
+import CryptoKit
+import Foundation
+import enum MCP.Value
+import XCTest
+
+@testable import iMCP
+
+private struct FixtureService: Service {
+    var tools: [Tool] {
+        Tool(name: "fixture_read", description: "Read synthetic text", arguments: [ToolArgument.limit("Size")],
+             annotations: .init(readOnlyHint: true, openWorldHint: false)) { input -> Value in
+            let length = try ToolArgument.limit("Size")(input)
+            return .object(["payload": .string(String(repeating: "sample ", count: length))])
+        }
+    }
+}
+
+final class AgentWorkloadTests: XCTestCase {
+    @MainActor
+    private func fixture() async -> ServerNetworkManager {
+        let entry = ServiceEntry(service: FixtureService(), kind: .utilities, enabledKey: "unused", defaultEnabled: true)
+        let server = ServerNetworkManager(listener: nil, pairedClients: PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage), pairingCodes: PairingCodeIssuer(), entries: [entry], clock: .live, prompt: ApprovalPromptRecorder().prompt)
+        await server.setEnabled(true)
+        await server.updateEnabledServices([entry.id])
+        return server
+    }
+
+    func testLegacyWorkload() async throws {
+        for count in [1, 4, 16, 32] {
+            let server = await fixture()
+            var clients: [LoopbackClient] = []
+            defer { clients.forEach { $0.close() } }
+            for _ in 0 ..< count {
+                let client = try await LoopbackClient.connect(to: server)
+                clients.append(client)
+                try await client.authenticate(with: P256.Signing.PrivateKey())
+                try await client.initialize()
+                let catalog = try await client.request("tools/list")
+                XCTAssertEqual((catalog["tools"] as? [[String: Any]])?.count, 1)
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            let durations = try await withThrowingTaskGroup(of: [UInt64].self) { group in
+                for client in clients {
+                    group.addTask {
+                        var values: [UInt64] = []
+                        for i in 0 ..< 24 {
+                            let before = DispatchTime.now().uptimeNanoseconds
+                            let result = try await client.request("tools/call", params: ["name": "fixture_read", "arguments": ["limit": i % 4 == 0 ? 500 : 1]])
+                            values.append(DispatchTime.now().uptimeNanoseconds - before)
+                            let blocks = try XCTUnwrap(result["content"] as? [[String: Any]])
+                            let text = try XCTUnwrap(blocks.first?["text"] as? String)
+                            XCTAssertEqual(text, "{\"payload\":\"" + String(repeating: "sample ", count: i % 4 == 0 ? 500 : 1) + "\"}")
+                        }
+                        return values
+                    }
+                }
+                var all: [UInt64] = []
+                for try await batch in group { all += batch }
+                return all.sorted()
+            }
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            let percentiles = [50,95,99].map { durations[(durations.count * $0 - 1) / 100] / 1000 }
+            print("BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed)")
+            await server.setEnabled(false)
+        }
+    }
+}
