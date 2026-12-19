@@ -32,8 +32,8 @@ struct App: SwiftUI.App {
         } label: {
             MenuBarLabel(serverController: environment.serverController, appStatus: environment.appStatus)
         }
-        .menuBarExtraStyle(.window)
         .menuBarExtraAccess(isPresented: $isMenuPresented)
+        .menuBarExtraStyle(.window)
         .onChange(of: showMenuBarExtra) { _, showMenuBarExtra in
             appDelegate.isMenuBarExtraInserted = showMenuBarExtra
         }
