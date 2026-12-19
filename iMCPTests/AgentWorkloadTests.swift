@@ -17,9 +17,9 @@ private struct FixtureService: Service {
 
 final class AgentWorkloadTests: XCTestCase {
     @MainActor
-    private func fixture() async -> ServerNetworkManager {
+    private func fixture(prompt: ApprovalPromptRecorder = ApprovalPromptRecorder()) async -> ServerNetworkManager {
         let entry = ServiceEntry(service: FixtureService(), kind: .utilities, enabledKey: "unused", defaultEnabled: true)
-        let server = ServerNetworkManager(listener: nil, pairedClients: PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage), pairingCodes: PairingCodeIssuer(), entries: [entry], clock: .live, prompt: ApprovalPromptRecorder().prompt)
+        let server = ServerNetworkManager(listener: nil, pairedClients: PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage), pairingCodes: PairingCodeIssuer(), entries: [entry], clock: .live, prompt: prompt.prompt)
         await server.setEnabled(true)
         await server.updateEnabledServices([entry.id])
         return server
@@ -63,5 +63,47 @@ final class AgentWorkloadTests: XCTestCase {
             print("BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed)")
             await server.setEnabled(false)
         }
+    }
+}
+
+extension AgentWorkloadTests {
+    private var modern: [String: Any] {
+        ["_meta": ["io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": [String: Any](),
+                    "io.modelcontextprotocol/clientInfo": ["name": "synthetic", "version": "1"]]]
+    }
+
+    func testStatelessDiscoveryAndCallsReuseTransportApproval() async throws {
+        let prompt = ApprovalPromptRecorder()
+        let server = await fixture(prompt: prompt)
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        let discovery = try await client.request("server/discover", params: modern)
+        XCTAssertEqual(discovery["resultType"] as? String, "complete")
+        XCTAssertEqual(discovery["cacheScope"] as? String, "private")
+        let list = try await client.request("tools/list", params: modern)
+        XCTAssertEqual(list["ttlMs"] as? Int, 5000)
+        XCTAssertEqual(list["cacheScope"] as? String, "private")
+        let call = try await client.request("tools/call", params: modern.merging(["name":"fixture_read"]) { _, new in new })
+        XCTAssertEqual(call["resultType"] as? String, "complete")
+        XCTAssertNotNil(call["content"])
+        let prompts = await prompt.requests
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertEqual(prompts.first?.clientName, "synthetic")
+    }
+
+    func testFirstStatelessCallCanBeDeniedWithoutInitialize() async throws {
+        let server = await fixture(prompt: ApprovalPromptRecorder(answer: .denied))
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        do {
+            try await client.request("tools/call", params: modern.merging(["name": "fixture_read"]) { _, new in new })
+            XCTFail("Denied tool ran")
+        } catch let error as LoopbackClient.ReplyError {
+            XCTAssertTrue(error.message.contains("denied"))
+        }
+        try await client.waitForClose()
     }
 }

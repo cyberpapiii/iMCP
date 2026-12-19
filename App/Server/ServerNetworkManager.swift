@@ -11,6 +11,7 @@ actor ServerNetworkManager {
         var session = ConnectionSession()
         let manager: MCPConnectionManager
         var approval: Task<ApprovalAnswer, Never>?
+        var admission: Task<Bool, Never>?
         var setupDeadline: Task<Void, Never>?
     }
 
@@ -216,6 +217,7 @@ actor ServerNetworkManager {
 
         entry.setupDeadline?.cancel()
         // Withdraws a request still on the approval prompt.
+        entry.admission?.cancel()
         entry.approval?.cancel()
         await entry.manager.stop()
         connections.removeValue(forKey: id)
@@ -318,9 +320,18 @@ actor ServerNetworkManager {
             < Self.maxSessionsAwaitingApproval
     }
 
-    /// The client's initialize: decides, asks if it must, pairs if it was
-    /// asked to, and marks the session approved. False closes the connection.
+    /// Stateless requests can race on the same socket. Only the first can
+    /// prompt or persist a pairing. Request metadata never establishes trust.
     private func admit(_ id: UUID, clientInfo: String) async -> Bool {
+        guard let entry = connections[id], entry.session.phase != .removing else { return false }
+        if entry.session.isApproved { return true }
+        if let pending = entry.admission { return await pending.value && isConnectionApproved(id) }
+        let decision = Task { await self.decideAdmission(id, clientInfo: clientInfo) }
+        connections[id]?.admission = decision
+        return await decision.value && isConnectionApproved(id)
+    }
+
+    private func decideAdmission(_ id: UUID, clientInfo: String) async -> Bool {
         guard let session = connections[id]?.session else { return false }
         let clientName = Self.sanitizedClientName(clientInfo)
 

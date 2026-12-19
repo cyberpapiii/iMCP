@@ -7,7 +7,7 @@ import OSLog
 struct ConnectionHooks: Sendable {
     /// Awaited before any later frame from the client reaches the SDK.
     let authResponse: @Sendable (AuthChallengeFrame, AuthResponseFrame) async -> Void
-    /// The client's initialize. True lets it in.
+    /// One admission decision per authenticated transport, including stateless requests.
     let admit: @Sendable (String) async -> Bool
     /// Register handlers before the first frame can arrive.
     let serve: @Sendable (MCP.Server) async -> Void
@@ -38,9 +38,14 @@ actor MCPConnectionManager {
             capabilities: MCP.Server.Capabilities(
                 tools: .init(listChanged: true)
             ),
-            configuration: .init(protocolVersions: Version.handshake),
+            configuration: .init(
+                protocolVersions: Version.stateless + Version.handshake,
+                cacheHints: ["server/discover": CacheHint(timeToLive: .seconds(60), scope: .private),
+                             "tools/list": CacheHint(timeToLive: .seconds(5), scope: .private)],
+                maximumSubscriptionStreams: 8, maximumSubscriptionStreamsPerPrincipal: 8
+            ),
             admissionCheck: { context in
-                guard context.method == "initialize" else { return }
+                guard context.isStateless || context.method == "initialize" else { return }
                 guard await hooks.admit(context.clientInfo?.name ?? "Unknown client") else {
                     await transport.closeAfterReply(to: context.requestID)
                     throw MCPConnectionDenial.error
