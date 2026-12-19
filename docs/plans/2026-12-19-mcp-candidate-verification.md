@@ -38,3 +38,13 @@ The history fixture returned 16,831 bytes in full form and 5,131 in compact form
 - The aggregate latency buckets have upper bounds of 1, 10, 100, 1,000 and 10,000 ms, then overflow. Counts cover admitted dispatch attempts including busy returns, and byte counts precede MCP encoding. No per-client series or task payload logging is required for these metrics.
 - Tool inputs reject unexpected top-level keys. Existing aliases and bounded-number clamping remain. Output schemas and structured content are piloted on modern location history. Pagination counts matching points after thinning, so later pages scan earlier matches. Use fixed windows. New observations can shift offsets.
 - Avoid ship, install, ordinary hosted tests and the installed benchmark on an occupied machine. No in-place app replacement preserves open TCP connections. Keep the current process serving until an explicitly approved handoff can drain every session. Revert the candidate in isolation if gates fail. Nothing needs rolling back on the installed app.
+
+## Live continuity check
+
+The installed app retained PID 1653 throughout the checks. The original CLI
+was PID 1719. At the final check it had exited. A Plug process that started at
+12:45 EST on December 19 was the parent of a new installed CLI, PID 2796.
+The new CLI and original app had matching ends of one established loopback
+connection. No lifecycle command was issued against the installed processes.
+The reason for the Plug process change and continuity of outstanding agent
+requests are unknown. Socket state alone cannot prove MCP request success.
