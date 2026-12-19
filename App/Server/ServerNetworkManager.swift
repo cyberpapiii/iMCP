@@ -38,6 +38,7 @@ actor ServerNetworkManager {
     private let listenerStatesContinuation: AsyncStream<NetworkDiscoveryManager.State>.Continuation
     private var isEnabledState = true
     private(set) var enabledServiceIDs: Set<String> = []
+    private(set) var metrics = ToolMetrics()
     private var budget = ExecutionBudget()
 
     private func execute(_ definition: ToolDefinition, arguments: [String: Value], modern: Bool, id: UUID) async throws -> CallTool.Result {
@@ -45,9 +46,27 @@ actor ServerNetworkManager {
         guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID) else {
             throw ToolFailure("Tool is no longer available.")
         }
+        let start = ContinuousClock.now
+        var bytes = 0
+        var peak = budget.active
+        var outcome = ToolMetrics.Outcome.failed
+        defer { metrics.record(outcome, elapsed: start.duration(to: .now), active: peak, bytes: bytes) }
+        do {
         try budget.begin(id, definition.kind)
+        peak = budget.active
         defer { budget.end(id, definition.kind) }
-        return ToolCatalog.callResult(for: try await definition.localTool(arguments), structured: modern && definition.localTool.output != nil)
+        let raw = try await definition.localTool(arguments)
+        switch raw {
+        case .binary(_, let data), .json(let data): bytes = data.count
+        }
+        let result = ToolCatalog.callResult(for: raw, structured: modern && definition.localTool.output != nil)
+        if result.isError != true { outcome = .success }
+        return result
+        } catch {
+            if error is ExecutionBudget.Busy { outcome = .busy }
+            if error is CancellationError { outcome = .cancelled }
+            throw error
+        }
     }
 
     private var catalog: ToolCatalog?

@@ -61,6 +61,12 @@ final class AgentWorkloadTests: XCTestCase {
             let elapsed = DispatchTime.now().uptimeNanoseconds - start
             let percentiles = [50,95,99].map { durations[(durations.count * $0 - 1) / 100] / 1000 }
             print("BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed)")
+            let metrics = await server.metrics
+            XCTAssertEqual(metrics.calls, count * 24)
+            XCTAssertEqual(metrics.latency.reduce(0,+), metrics.calls)
+            XCTAssertEqual(metrics.failed + metrics.busy + metrics.cancelled, 0)
+            XCTAssertGreaterThan(metrics.payloadBytes, 0)
+            XCTAssertTrue((1...count).contains(metrics.highWater))
             await server.setEnabled(false)
         }
     }
