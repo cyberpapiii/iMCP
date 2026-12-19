@@ -303,9 +303,11 @@ final class MessageService: BookmarkedDatabaseService {
             // can be; a whole second is always exact. Rounding up refetches
             // that second's items, which `seen` skips.
             guard page.count == pageSize, let oldest = page.last else { break }
-            upperBound = Date(
+            let next = Date(
                 timeIntervalSinceReferenceDate: date(oldest).timeIntervalSinceReferenceDate.rounded(.up)
             )
+            guard next < upperBound else { break }
+            upperBound = next
         }
         return found
     }

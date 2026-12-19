@@ -5,11 +5,16 @@ private let log = Logger.service("shortcuts")
 
 final class PipeBuffer: @unchecked Sendable {
     private let lock = NSLock()
+    static let capacity = 1024 * 1024
     private var data = Data()
+    private var overflow = false
+    var truncated: Bool { lock.withLock { overflow } }
 
     func append(_ newData: Data) {
         lock.withLock {
-            data.append(newData)
+            let remaining = Self.capacity - data.count
+            if newData.count > remaining { overflow = true }
+            data.append(newData.prefix(remaining))
         }
     }
 
@@ -36,7 +41,11 @@ func drain(_ pipe: Pipe) -> PipeBuffer {
 /// may throw: a missing file means no output, and bytes that are not UTF-8
 /// are kept with replacement characters rather than reported as a failure.
 func shortcutOutputText(at url: URL) -> String? {
-    (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) }
+    guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? file.close() }
+    guard let bytes = try? file.read(upToCount: PipeBuffer.capacity + 1) else { return nil }
+    let text = String(decoding: bytes.prefix(PipeBuffer.capacity), as: UTF8.self)
+    return bytes.count > PipeBuffer.capacity ? text + "\n[output truncated at 1 MiB]" : text
 }
 
 final class ShortcutsService: Service {
@@ -111,6 +120,8 @@ final class ShortcutsService: Service {
         let stderr = { String(data: errorBuffer.value(), encoding: .utf8) ?? "Unknown error" }
 
         do {
+            try await withTaskCancellationHandler {
+            try Task.checkCancellation()
             try await withDeadline(
                 limit,
                 throwing: timeoutError,
@@ -120,7 +131,9 @@ final class ShortcutsService: Service {
             ) { report in
                 process.terminationHandler = { _ in report(.success(())) }
                 do {
+                    try Task.checkCancellation()
                     try process.run()
+                    if Task.isCancelled && process.isRunning { process.terminate() }
                 } catch {
                     report(.failure(error))
                     return
@@ -129,6 +142,8 @@ final class ShortcutsService: Service {
                     report(.success(()))
                 }
             }
+            } onCancel: { if process.isRunning { process.terminate() } }
+            try Task.checkCancellation()
         } catch {
             if !errorBuffer.value().isEmpty {
                 log.error("\(subject) stderr: \(stderr())")
@@ -141,6 +156,7 @@ final class ShortcutsService: Service {
             log.error("\(subject) failed: \(stderr())")
             throw ToolFailure("\(subject) failed. See iMCP logs for details.")
         }
+        if arguments.first == "list", outputBuffer.truncated { throw ToolFailure("Shortcut list exceeds 1 MiB.") }
         return outputBuffer.value()
     }
 

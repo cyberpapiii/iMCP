@@ -207,11 +207,16 @@ final class NotesService: Service {
     }
 
     private func runAppleScript(_ source: String) async throws -> NSAppleEventDescriptor {
-        try await withCheckedThrowingContinuation { continuation in
-            notesScriptQueue.async {
-                continuation.resume(with: Result { try Self.executeAppleScript(source) })
+        let start = OnceFlag()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                notesScriptQueue.async {
+                    guard start.claim() else { return continuation.resume(throwing: CancellationError()) }
+                    continuation.resume(with: Result { try Self.executeAppleScript(source) })
+                }
             }
-        }
+        } onCancel: { _ = start.claim() }
     }
 
     private static func executeAppleScript(_ source: String) throws -> NSAppleEventDescriptor {

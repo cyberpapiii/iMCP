@@ -142,6 +142,7 @@ final class PhotoService: Service {
         "favorites",
         description: "Keep only assets whose favorite flag equals this value"
     )
+    private static let includePlaces = ToolArgument.bool("includePlaceNames", description: "Set false to skip reverse geocoding and return coordinates only for locations.", default: true)
     private static let albumID = ToolArgument.text(
         "albumId",
         description: "Restrict the search to a single album, by its identifier (as returned by photos_albums)"
@@ -162,7 +163,7 @@ final class PhotoService: Service {
             name: "photos_search",
             description:
                 "Search the photo library by date range, media type, favorite status, and album. Returns metadata only: dimensions, dates, coordinates, place name, and an identifier for photos_fetch_image.",
-            arguments: [Self.window, Self.limit, Self.mediaType, Self.favorites, Self.albumID],
+            arguments: [Self.window, Self.limit, Self.mediaType, Self.favorites, Self.albumID, Self.includePlaces],
             annotations: .init(
                 title: "Search Photos",
                 readOnlyHint: true,
@@ -214,7 +215,8 @@ final class PhotoService: Service {
                 assets.append(asset)
             }
 
-            let placeNames = await Self.lookupPlaceNames(for: assets)
+            let placeNames = try Self.includePlaces(arguments) ? await Self.lookupPlaceNames(for: assets) : [:]
+            try Task.checkCancellation()
 
             var results: [Value] = []
             for asset in assets {

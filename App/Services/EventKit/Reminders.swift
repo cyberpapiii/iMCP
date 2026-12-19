@@ -95,15 +95,15 @@ final class RemindersService: Service {
                 }
             }
 
-            var filteredReminders = reminders
-
-            if let searchText = try Self.query(arguments) {
-                filteredReminders = filteredReminders.filter {
-                    $0.title?.localizedCaseInsensitiveContains(searchText) == true
-                }
+            let query = try Self.query(arguments)
+            var actions = [PlanAction]()
+            for reminder in reminders {
+                try Task.checkCancellation()
+                if actions.count >= limit { break }
+                if let query, reminder.title?.localizedCaseInsensitiveContains(query) != true { continue }
+                actions.append(PlanAction(reminder))
             }
-
-            return filteredReminders.prefix(limit).map { PlanAction($0) }
+            return actions
         }
 
         Tool(

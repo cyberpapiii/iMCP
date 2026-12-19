@@ -143,3 +143,15 @@ final class MessagesNewestMatchesTests: XCTestCase {
         XCTAssertLessThanOrEqual(fetched, 500)
     }
 }
+
+extension MessagesNewestMatchesTests {
+    func testStopsAtRepeatedSecond() {
+        var reads = 0
+        let matches = MessageService.newestMatches(in: nil, limit: 1, pageSize: 1, id: \.id, date: \.date, matching: { _ in false }, fetchPage: { _, _ -> [Row] in
+            reads += 1
+            return [self.rows[0]]
+        })
+        XCTAssertTrue(matches.isEmpty)
+        XCTAssertEqual(reads, 2)
+    }
+}
