@@ -9,9 +9,6 @@ private let log = Logger.service("capture")
 
 private let cameraCaptureHeadroom: TimeInterval = 10
 private let screenshotTimeout: Duration = .seconds(10)
-/// `record(forDuration:)` stops on its own; the file is read this long after
-/// `duration`, so the recorder has finished writing it.
-private let audioReadDelay: TimeInterval = 0.5
 private let audioTimeoutHeadroom: TimeInterval = 5
 
 private let maxCaptureDimension = 4096
@@ -230,26 +227,10 @@ final class CaptureService: NSObject, Service {
                 .appendingPathComponent(UUID().uuidString)
                 .appendingPathExtension(format.fileExtension)
 
-            let settings = quality.recorderSettings
-
-            let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
-            recorder.record(forDuration: duration)
             defer { try? FileManager.default.removeItem(at: tempURL) }
-
-            return try await withDeadline(
-                .seconds(duration + audioTimeoutHeadroom),
-                throwing: ToolFailure("Audio recording timeout"),
-                onTimeout: { recorder.stop() }
-            ) {
-                do {
-                    try await Task.sleep(for: .seconds(duration + audioReadDelay))
-                    recorder.stop()
-                    return Value.data(mimeType: format.mimeType, try Data(contentsOf: tempURL))
-                } catch {
-                    recorder.stop()
-                    throw error
-                }
-            }
+            try await RecordingCompletion.record(url: tempURL, settings: quality.recorderSettings, duration: duration)
+            try Task.checkCancellation()
+            return ToolResult.binary(mimeType: format.mimeType, data: try Data(contentsOf: tempURL))
         }
 
         Tool(
@@ -373,13 +354,13 @@ final class CaptureService: NSObject, Service {
                 guard let imageData = format.encode(image) else {
                     throw ToolFailure("Failed to create \(format.rawValue.uppercased()) data")
                 }
-                return Value.data(mimeType: format.mimeType, imageData)
+                return ToolResult.binary(mimeType: format.mimeType, data: imageData)
             }
         }
 
     }
 
-    private func capturePicture(arguments: [String: Value]) async throws -> Value {
+    private func capturePicture(arguments: [String: Value]) async throws -> ToolResult {
         try await requestPermission(for: .video)
 
         let format = try Self.pictureFormat(arguments)
@@ -483,13 +464,13 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
     private let format: ImageFormat
     private let quality: Double
     private let maxDimension: Int
-    private let completion: (Result<Value, Error>) -> Void
+    private let completion: (Result<ToolResult, Error>) -> Void
 
     init(
         format: ImageFormat,
         quality: Double,
         maxDimension: Int,
-        completion: @escaping (Result<Value, Error>) -> Void
+        completion: @escaping (Result<ToolResult, Error>) -> Void
     ) {
         self.format = format
         self.quality = quality
@@ -521,6 +502,49 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
             completion(.failure(ToolFailure("Failed to convert to \(format.rawValue.uppercased())")))
             return
         }
-        completion(.success(.data(mimeType: format.mimeType, encoded)))
+        completion(.success(ToolResult.binary(mimeType: format.mimeType, data: encoded)))
+    }
+}
+
+/// AVAudioRecorder holds its delegate weakly. Keep it alive until the file is
+/// finalized, including when cancellation or a timeout wins the race.
+final class RecordingCompletion: NSObject, AVAudioRecorderDelegate, @unchecked Sendable {
+    private let completion = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+
+    func finish(_ success: Bool) {
+        completion.continuation.yield(success)
+        completion.continuation.finish()
+    }
+
+    func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) { finish(flag) }
+    func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) { finish(false) }
+
+    func wait(timeout: Duration) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await success in self.completion.stream {
+                    if success { return }
+                    throw ToolFailure("Audio recording failed")
+                }
+                throw CancellationError()
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw ToolFailure("Audio recording timeout")
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+    }
+
+    @MainActor
+    static func record(url: URL, settings: [String: Any], duration: TimeInterval) async throws {
+        try Task.checkCancellation()
+        let delegate = RecordingCompletion()
+        let recorder = try AVAudioRecorder(url: url, settings: settings)
+        recorder.delegate = delegate
+        guard recorder.record(forDuration: duration) else { throw ToolFailure("Audio recording could not start") }
+        defer { recorder.delegate = nil; recorder.stop() }
+        try await delegate.wait(timeout: .seconds(duration + audioTimeoutHeadroom))
     }
 }

@@ -35,3 +35,18 @@ final class ShortcutsServiceTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
     }
 }
+
+extension ShortcutsServiceTests {
+    func testRetainedOutputBound() throws {
+        let data = Data(repeating: 65, count: 2 * PipeBuffer.capacity)
+        let buffer = PipeBuffer()
+        buffer.append(data)
+        buffer.append(data)
+        XCTAssertEqual(buffer.value().count, PipeBuffer.capacity)
+        XCTAssertTrue(buffer.truncated)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try data.write(to: url)
+        XCTAssertTrue(try XCTUnwrap(shortcutOutputText(at: url)).hasSuffix("[output truncated at 1 MiB]"))
+    }
+}

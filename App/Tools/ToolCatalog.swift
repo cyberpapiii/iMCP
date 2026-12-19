@@ -3,6 +3,7 @@ import MCP
 import OSLog
 
 struct ToolDefinition: Sendable {
+    let kind: ServiceKind
     let serviceID: String
     let serviceName: String
     let localTool: Tool
@@ -21,7 +22,7 @@ struct ToolCatalog: Sendable {
         for definition in definitions {
             let toolName = definition.localTool.name
             if byName[toolName] != nil {
-                Logger.server.error("Duplicate tool name in registry: \(toolName)")
+                throw ToolFailure("Duplicate tool name in registry: \(toolName)")
             } else {
                 byName[toolName] = definition
             }
@@ -32,17 +33,19 @@ struct ToolCatalog: Sendable {
     static func definitions(from entries: [ServiceEntry]) throws -> [ToolDefinition] {
         var definitions: [ToolDefinition] = []
         for entry in entries {
-            for tool in entry.service.callableTools {
+            for tool in entry.service.callableTools(using: entry.activation) {
                 definitions.append(
                     ToolDefinition(
+                        kind: entry.kind,
                         serviceID: entry.id,
                         serviceName: entry.name,
                         localTool: tool,
                         mcpTool: .init(
                             name: tool.name,
                             description: tool.description,
-                            inputSchema: try Value(tool.inputSchema),
-                            annotations: tool.annotations
+                            inputSchema: try Value(encoding: tool.inputSchema),
+                            annotations: tool.annotations,
+                            execution: tool.supportsTasks ? .taskOptional : nil
                         )
                     )
                 )
@@ -51,8 +54,15 @@ struct ToolCatalog: Sendable {
         return definitions
     }
 
-    func tools(enabled enabledServiceIDs: Set<String>) -> [MCP.Tool] {
-        definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map(\.mcpTool)
+    func contains(_ name: String) -> Bool { byName[name] != nil }
+
+    func tools(enabled enabledServiceIDs: Set<String>, modern: Bool = false, tasks: Bool = false) -> [MCP.Tool] {
+        definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map { definition in
+            var listed = definition.mcpTool
+            if !tasks { listed.execution = nil }
+            if modern { listed.outputSchema = definition.localTool.output }
+            return listed
+        }
     }
 
     /// Unknown names and known-but-disabled services must not share a string.
@@ -66,36 +76,33 @@ struct ToolCatalog: Sendable {
         return definition
     }
 
-    func call(
-        named name: String,
-        arguments: [String: Value],
-        enabled enabledServiceIDs: Set<String>
-    ) async throws -> CallTool.Result {
-        let definition = try callable(named: name, enabled: enabledServiceIDs)
-        return Self.callResult(for: try await definition.localTool.callAsFunction(arguments))
-    }
-
-    static func callResult(for result: ToolResult) -> CallTool.Result {
+    static func callResult(for result: ToolResult, structured: Bool = false) -> CallTool.Result {
         switch result {
         case .binary(let mimeType, let data) where mimeType.hasPrefix("audio/"):
             return CallTool.Result(
-                content: [.audio(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)],
+                content: [.audio(data, mimeType: mimeType)],
                 isError: false
             )
         case .binary(let mimeType, let data) where mimeType.hasPrefix("image/"):
             return CallTool.Result(
-                content: [.image(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)],
+                content: [.image(data, mimeType: mimeType)],
                 isError: false
             )
         case .json(let data):
+            if structured {
+                guard let value = try? JSONDecoder().decode(Value.self, from: data), case .object = value else {
+                    return CallTool.Result(content: [.text("Invalid structured result")], isError: true)
+                }
+                return CallTool.Result(structuredContent: value)
+            }
             let encoded = jsonText(from: data)
             return CallTool.Result(
-                content: [.text(text: encoded.text, annotations: nil, _meta: nil)],
+                content: [.text(encoded.text)],
                 isError: encoded.isError
             )
         case .binary:
             return CallTool.Result(
-                content: [.text(text: "Unsupported binary result", annotations: nil, _meta: nil)],
+                content: [.text("Unsupported binary result")],
                 isError: true
             )
         }
@@ -104,10 +111,15 @@ struct ToolCatalog: Sendable {
     /// What a failed call sends back. Only `ClientFacingError` text crosses;
     /// the rest stays in the log.
     static func errorResult(for error: Error, toolName: String) -> CallTool.Result {
-        Logger.server.error("Error executing tool \(toolName): \(error.localizedDescription)")
+        let kind =
+            error is ToolInputError
+            ? "invalid_input"
+            : error is ExecutionBudget.Busy ? "busy" : error is CancellationError ? "cancelled" : "execution"
+        Logger.server.error("Tool failed: \(kind, privacy: .public)")
         return CallTool.Result(
-            content: [.text(text: sanitizedToolErrorMessage(for: error), annotations: nil, _meta: nil)],
-            isError: true
+            content: [.text(sanitizedToolErrorMessage(for: error))],
+            isError: true,
+            meta: ["imcp.app/error": .string(kind)]
         )
     }
 

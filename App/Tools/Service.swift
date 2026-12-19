@@ -31,9 +31,9 @@ extension Service {
 
     /// `tools` as a client calls them: when the permission allows it, each
     /// call runs `activate()` first, so a first call raises the system prompt.
-    var callableTools: [Tool] {
+    func callableTools(using activation: ServiceActivation) -> [Tool] {
         guard permission.activatesAtToolTime else { return tools }
-        return tools.map { tool in tool.preceded { try await self.activate() } }
+        return tools.map { tool in tool.preceded { try await activation.run { try await self.activate() } } }
     }
 }
 

@@ -75,8 +75,9 @@ struct HistorySample: Encodable {
     let subjectIdentifier: String?
 }
 
-struct HistoryReport: Encodable {
-    let samples: [HistorySample]
+struct HistoryReport<Row: Encodable>: Encodable {
+    let samples: [Row]
+    let nextOffset: Int?
     /// True when the range held more than `limit` samples. The ones
     /// returned are the newest.
     let truncated: Bool

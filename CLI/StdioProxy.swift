@@ -55,7 +55,7 @@ func stdinStream(
 ) throws -> AsyncThrowingStream<Data, Error> {
     try setNonBlocking(fileDescriptor: stdin)
 
-    return AsyncThrowingStream { continuation in
+    return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(16)) { continuation in
         let source = DispatchSource.makeReadSource(
             fileDescriptor: stdin.rawValue,
             queue: DispatchQueue.global(qos: .userInitiated)
@@ -78,7 +78,11 @@ func stdinStream(
                         return
                     }
 
-                    continuation.yield(Data(buffer[..<bytesRead]))
+                    guard case .enqueued = continuation.yield(Data(buffer[..<bytesRead])) else {
+                        continuation.finish(throwing: MCPError.internalError("Stdin queue exhausted. Session closed."))
+                        source.cancel()
+                        return
+                    }
 
                     guard bytesRead == bufferSize else {
                         return
@@ -110,7 +114,7 @@ actor StdioProxy {
     private var connection: NWConnection?
     private var isRunning = false
 
-    private var frameScanner = MessageFrameScanner()
+    private var frameScanner = MessageFrameScanner(maxMessageBytes: WireContract.maxResponseBytes)
 
     /// The connection delivers its callbacks here rather than on the main queue.
     /// Nothing in the CLI drives a main run loop, so the main queue buys no
@@ -332,6 +336,9 @@ actor StdioProxy {
                 case .authChallenge(let challenge): challenges.append(challenge)
                 case .authResponse: break  // Only the CLI sends these.
                 }
+            }
+            guard !frameScanner.isDisconnected else {
+                throw MCPError.internalError("Invalid or oversized app response. Session closed.")
             }
             for challenge in challenges {
                 guard let signingKey else {

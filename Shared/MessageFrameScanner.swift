@@ -1,5 +1,4 @@
 import Foundation
-import MCP
 
 /// Incremental scanner for the wire format shared by the iMCP app and its
 /// CLI. JSON-RPC messages are delimited by newlines. SDK `NetworkTransport`
@@ -12,6 +11,9 @@ import MCP
 /// neighbors. Scanning only the buffer head is safe because peers send
 /// heartbeats between messages, never inside one.
 struct MessageFrameScanner {
+    // Legacy NetworkTransport heartbeats have no delimiter. The timestamp may contain LF.
+    private static let heartbeatPrefix: [UInt8] = [0xF0, 0x9F, 0x92, 0x93]
+
     enum Frame: Equatable {
         case message(Data)
         case authChallenge(AuthChallengeFrame)
@@ -74,14 +76,12 @@ struct MessageFrameScanner {
                 break
             }
 
-            while let heartbeat = NetworkTransport.Heartbeat.from(data: buffer) {
-                drop(heartbeat.rawValue.count)
+            if buffer.prefix(Self.heartbeatPrefix.count).elementsEqual(Self.heartbeatPrefix.prefix(buffer.count)) {
+                let length = Self.heartbeatPrefix.count + MemoryLayout<UInt64>.size
+                guard buffer.count >= length else { break }
+                drop(length)
+                continue
             }
-
-            // Only part of a heartbeat frame has arrived; wait for the rest
-            // instead of scanning its binary timestamp, which may contain
-            // newline bytes.
-            if NetworkTransport.Heartbeat.isHeartbeat(buffer) { break }
 
             // Scan only bytes appended since the last pass; rescanning the
             // whole buffer is quadratic when one large message arrives

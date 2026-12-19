@@ -438,7 +438,7 @@ final class MapsService: Service {
                 guard let data = format.encode(image) else {
                     throw ToolFailure("Failed to encode the map image")
                 }
-                return Value.data(mimeType: format.mimeType, data)
+                return ToolResult.binary(mimeType: format.mimeType, data: data)
             }
         }
 

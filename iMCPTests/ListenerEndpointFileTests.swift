@@ -181,13 +181,13 @@ final class ListenerEndpointFileTests: XCTestCase {
         XCTAssertFalse(AppSigningTrust.isSignedIMCPProcess(-1))
     }
 
-    /// iMCPTests is hosted by the app, so the current pid must verify as iMCP.
-    /// Debug stays green via the ad-hoc exception; omit that and
-    /// this assertion goes red on the `CODE_SIGN_IDENTITY = "-"` host.
-    func testAppTestHostIsSignedAsIMCP() {
-        XCTAssertTrue(
-            AppSigningTrust.isSignedIMCPProcess(ProcessInfo.processInfo.processIdentifier)
-        )
+    func testOnlyTheRealHostPassesTheEndpointTrustCheck() {
+        let trusted = AppSigningTrust.isSignedIMCPProcess(ProcessInfo.processInfo.processIdentifier)
+        if Bundle.main.bundleIdentifier == WireContract.appBundleIdentifier + ".fixture" {
+            XCTAssertFalse(trusted)
+        } else {
+            XCTAssertTrue(trusted)
+        }
     }
 
     /// A spoofed-plist pid cannot be constructed in-process: this suite runs

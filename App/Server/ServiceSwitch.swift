@@ -43,7 +43,7 @@ struct ServiceSwitch: Identifiable {
     /// records the answer.
     func requestAccess() async -> AccessRequest {
         do {
-            try await entry.service.activate()
+            try await entry.activation.run { [service = entry.service] in try await service.activate() }
             return AccessRequest(succeeded: true, isActivated: true)
         } catch {
             Logger.server.error(

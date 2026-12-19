@@ -11,6 +11,7 @@ actor ServerNetworkManager {
         var session = ConnectionSession()
         let manager: MCPConnectionManager
         var approval: Task<ApprovalAnswer, Never>?
+        var admission: Task<Bool, Never>?
         var setupDeadline: Task<Void, Never>?
     }
 
@@ -37,6 +38,39 @@ actor ServerNetworkManager {
     private let listenerStatesContinuation: AsyncStream<NetworkDiscoveryManager.State>.Continuation
     private var isEnabledState = true
     private(set) var enabledServiceIDs: Set<String> = []
+    private(set) var metrics = ToolMetrics()
+    private var budget = ExecutionBudget()
+
+    private func execute(_ definition: ToolDefinition, arguments: [String: Value], modern: Bool, id: UUID) async throws
+        -> CallTool.Result
+    {
+        try Task.checkCancellation()
+        guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID) else {
+            throw ToolFailure("Tool is no longer available.")
+        }
+        let start = ContinuousClock.now
+        var bytes = 0
+        var peak = budget.active
+        var outcome = ToolMetrics.Outcome.failed
+        defer { metrics.record(outcome, elapsed: start.duration(to: .now), active: peak, bytes: bytes) }
+        do {
+            try budget.begin(id, definition.kind)
+            peak = budget.active
+            defer { budget.end(id, definition.kind) }
+            let raw = try await definition.localTool(arguments)
+            switch raw {
+            case .binary(_, let data), .json(let data): bytes = data.count
+            }
+            let result = ToolCatalog.callResult(for: raw, structured: modern && definition.localTool.output != nil)
+            if result.isError != true { outcome = .success }
+            return result
+        } catch {
+            if error is ExecutionBudget.Busy { outcome = .busy }
+            if error is CancellationError { outcome = .cancelled }
+            throw error
+        }
+    }
+
     private var catalog: ToolCatalog?
 
     /// `listener` nil keeps the manager from ever listening; connections can
@@ -123,6 +157,10 @@ actor ServerNetworkManager {
 
     func updateEnabledServices(_ ids: Set<String>) async {
         guard enabledServiceIDs != ids else { return }
+        let cancel = entries.contains {
+            $0.kind == .shortcuts && enabledServiceIDs.contains($0.id) && !ids.contains($0.id)
+        }
+        visibleTools.removeAll(keepingCapacity: true)
         enabledServiceIDs = ids
 
         if case .listening(let port) = listenerState {
@@ -130,6 +168,9 @@ actor ServerNetworkManager {
         }
 
         notifyApprovedToolListChanged()
+        if cancel {
+            for entry in connections.values { await entry.manager.cancelTasks() }
+        }
     }
 
     private func publishListenerEndpoint(port: UInt16) {
@@ -158,7 +199,15 @@ actor ServerNetworkManager {
         let id = UUID()
         Logger.server.info("Handling new connection: \(id)")
 
-        let manager = MCPConnectionManager(connectionID: id, connection: connection, hooks: hooks(for: id))
+        // The SDK walks tools/list on every call when a task manager is
+        // installed. Negotiate once, only if a task-capable service is on.
+        let supportsTasks = entries.contains { $0.kind == .shortcuts && enabledServiceIDs.contains($0.id) }
+        let manager = MCPConnectionManager(
+            connectionID: id,
+            connection: connection,
+            hooks: hooks(for: id, supportsTasks: supportsTasks),
+            supportsTasks: supportsTasks
+        )
         var entry = Connection(manager: manager)
         let clock = clock
         let deadline = clock.date(after: HandshakeDeadline.setup)
@@ -179,7 +228,7 @@ actor ServerNetworkManager {
         }
     }
 
-    private func hooks(for id: UUID) -> ConnectionHooks {
+    private func hooks(for id: UUID, supportsTasks: Bool) -> ConnectionHooks {
         ConnectionHooks(
             authResponse: { [weak self] challenge, response in
                 await self?.processAuthResponse(connectionID: id, challenge: challenge, response: response)
@@ -188,7 +237,7 @@ actor ServerNetworkManager {
                 await self?.admit(id, clientInfo: clientInfo) ?? false
             },
             serve: { [weak self] server in
-                await self?.registerHandlers(for: server, connectionID: id)
+                await self?.registerHandlers(for: server, connectionID: id, supportsTasks: supportsTasks)
             },
             closed: { [weak self] in
                 await self?.removeConnection(id)
@@ -216,6 +265,7 @@ actor ServerNetworkManager {
 
         entry.setupDeadline?.cancel()
         // Withdraws a request still on the approval prompt.
+        entry.admission?.cancel()
         entry.approval?.cancel()
         await entry.manager.stop()
         connections.removeValue(forKey: id)
@@ -318,11 +368,20 @@ actor ServerNetworkManager {
             < Self.maxSessionsAwaitingApproval
     }
 
-    /// The client's initialize: decides, asks if it must, pairs if it was
-    /// asked to, and marks the session approved. False closes the connection.
-    private func admit(_ id: UUID, clientInfo: MCP.Client.Info) async -> Bool {
+    /// Stateless requests can race on the same socket. Only the first can
+    /// prompt or persist a pairing. Request metadata never establishes trust.
+    private func admit(_ id: UUID, clientInfo: String) async -> Bool {
+        guard let entry = connections[id], entry.session.phase != .removing else { return false }
+        if entry.session.isApproved { return true }
+        if let pending = entry.admission { return await pending.value && isConnectionApproved(id) }
+        let decision = Task { await self.decideAdmission(id, clientInfo: clientInfo) }
+        connections[id]?.admission = decision
+        return await decision.value && isConnectionApproved(id)
+    }
+
+    private func decideAdmission(_ id: UUID, clientInfo: String) async -> Bool {
         guard let session = connections[id]?.session else { return false }
-        let clientName = Self.sanitizedClientName(clientInfo.name)
+        let clientName = Self.sanitizedClientName(clientInfo)
 
         if case .none = session.auth {
             Logger.server.notice("\(AuthPreambleDiagnostics.noResponseGrace) connection=\(id)")
@@ -414,18 +473,31 @@ actor ServerNetworkManager {
         return built
     }
 
-    private func registerHandlers(for server: MCP.Server, connectionID: UUID) async {
-        await server.withMethodHandler(ListPrompts.self) { _ in
+    private struct Listing: Hashable {
+        let modern: Bool
+        let tasks: Bool
+    }
+    private var visibleTools: [Listing: [MCP.Tool]] = [:]
+
+    private func list(_ catalog: ToolCatalog, for key: Listing) -> [MCP.Tool] {
+        if let tools = visibleTools[key] { return tools }
+        let tools = catalog.tools(enabled: enabledServiceIDs, modern: key.modern, tasks: key.tasks)
+        visibleTools[key] = tools
+        return tools
+    }
+
+    private func registerHandlers(for server: MCP.Server, connectionID: UUID, supportsTasks: Bool) async {
+        await server.setHandler(for: ListPrompts.self) { _, _ in
             Logger.server.debug("Handling ListPrompts request for \(connectionID)")
             return ListPrompts.Result(prompts: [])
         }
 
-        await server.withMethodHandler(ListResources.self) { _ in
+        await server.setHandler(for: ListResources.self) { _, _ in
             Logger.server.debug("Handling ListResources request for \(connectionID)")
             return ListResources.Result(resources: [])
         }
 
-        await server.withMethodHandler(ListTools.self) { [weak self] _ in
+        await server.setHandler(for: ListTools.self) { [weak self] _, context in
             guard let self else {
                 return ListTools.Result(tools: [])
             }
@@ -443,18 +515,18 @@ actor ServerNetworkManager {
                 )
             case .disabled:
                 tools = []
-            case .enabled(let catalog, let services):
-                tools = catalog.tools(enabled: services)
+            case .enabled(let catalog, _):
+                tools = await self.list(catalog, for: Listing(modern: context.isStateless, tasks: supportsTasks))
             }
 
             Logger.server.debug("Returning \(tools.count) available tools for \(connectionID)")
             return ListTools.Result(tools: tools)
         }
 
-        await server.withMethodHandler(CallTool.self) { [weak self] params in
+        await server.setHandler(for: CallTool.self) { [weak self] params, context in
             guard let self else {
                 return CallTool.Result(
-                    content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
+                    content: [.text("Server unavailable")],
                     isError: true
                 )
             }
@@ -470,9 +542,7 @@ actor ServerNetworkManager {
                     return CallTool.Result(
                         content: [
                             .text(
-                                text: "Connection is not approved. Please approve the client in iMCP.",
-                                annotations: nil,
-                                _meta: nil
+                                "Connection is not approved. Please approve the client in iMCP."
                             )
                         ],
                         isError: true
@@ -482,23 +552,42 @@ actor ServerNetworkManager {
                     return CallTool.Result(
                         content: [
                             .text(
-                                text: "iMCP is currently disabled. Please enable it to use tools.",
-                                annotations: nil,
-                                _meta: nil
+                                "iMCP is currently disabled. Please enable it to use tools."
                             )
                         ],
                         isError: true
                     )
                 case .enabled(let catalog, let services):
-                    let result = try await catalog.call(
-                        named: params.name,
+                    guard catalog.contains(params.name) else { throw MCPError.invalidParams("Unknown tool") }
+                    let definition = try catalog.callable(named: params.name, enabled: services)
+                    if supportsTasks && definition.localTool.supportsTasks {
+                        let modern = context.isStateless
+                        return try await context.runAsTask { task in
+                            try? await task.reportProgress(0, total: 1, message: "Starting")
+                            do {
+                                let result = try await self.execute(
+                                    definition,
+                                    arguments: params.arguments ?? [:],
+                                    modern: modern,
+                                    id: connectionID
+                                )
+                                try? await task.reportProgress(1, total: 1, message: "Finished")
+                                return result
+                            } catch {
+                                return ToolCatalog.errorResult(for: error, toolName: params.name)
+                            }
+                        }
+                    }
+                    let result = try await self.execute(
+                        definition,
                         arguments: params.arguments ?? [:],
-                        enabled: services
+                        modern: context.isStateless,
+                        id: connectionID
                     )
                     Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
                     return result
                 }
-            } catch {
+            } catch let error as MCPError { throw error } catch {
                 return ToolCatalog.errorResult(for: error, toolName: params.name)
             }
         }

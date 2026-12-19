@@ -7,9 +7,9 @@ import OSLog
 struct ConnectionHooks: Sendable {
     /// Awaited before any later frame from the client reaches the SDK.
     let authResponse: @Sendable (AuthChallengeFrame, AuthResponseFrame) async -> Void
-    /// The client's initialize. True lets it in.
-    let admit: @Sendable (MCP.Client.Info) async -> Bool
-    /// Registers the request handlers once the transport is live.
+    /// One admission decision per authenticated transport, including stateless requests.
+    let admit: @Sendable (String) async -> Bool
+    /// Register handlers before the first frame can arrive.
     let serve: @Sendable (MCP.Server) async -> Void
     /// The connection closed, from either end. Called once.
     let closed: @Sendable () async -> Void
@@ -17,62 +17,63 @@ struct ConnectionHooks: Sendable {
 
 /// One instance per accepted `NWConnection`, never shared.
 actor MCPConnectionManager {
-    /// The SDK writes the initialize error only after the hook throws, and
-    /// says nothing once it is sent. Closing at once would drop it.
-    private static let denialFlushDelay: Duration = .milliseconds(100)
-
     private let connectionID: UUID
     private let server: MCP.Server
     private let transport: NWConnectionTransport
+    private let tasks: TaskManager?
+    private static func makeTasks() -> TaskManager {
+        TaskManager(
+            configuration: .init(
+                defaultTimeToLive: .seconds(360),
+                maximumTimeToLive: .seconds(360),
+                maximumActiveTasks: 2,
+                maximumActiveTasksPerPrincipal: 2,
+                sendsStatusNotifications: false
+            )
+        )
+    }
     private let hooks: ConnectionHooks
 
-    init(connectionID: UUID, connection: NWConnection, hooks: ConnectionHooks) {
+    init(connectionID: UUID, connection: NWConnection, hooks: ConnectionHooks, supportsTasks: Bool) {
+        tasks = supportsTasks ? Self.makeTasks() : nil
         self.connectionID = connectionID
         self.hooks = hooks
-        self.transport = NWConnectionTransport(
+        let transport = NWConnectionTransport(
             connection: connection,
             connectionID: connectionID,
             onAuthResponse: hooks.authResponse,
             onClose: hooks.closed
         )
+        self.transport = transport
         self.server = MCP.Server(
             name: Bundle.main.name ?? "iMCP",
             version: Bundle.main.shortVersionString ?? "unknown",
             capabilities: MCP.Server.Capabilities(
                 tools: .init(listChanged: true)
-            )
+            ),
+            configuration: .init(
+                protocolVersions: Version.stateless + Version.handshake,
+                cacheHints: [
+                    "server/discover": CacheHint(timeToLive: .seconds(60), scope: .private),
+                    "tools/list": CacheHint(timeToLive: .seconds(5), scope: .private),
+                ],
+                maximumSubscriptionStreams: 8,
+                maximumSubscriptionStreamsPerPrincipal: 8
+            ),
+            admissionCheck: { context in
+                guard context.isStateless || context.method == "initialize" else { return }
+                guard await hooks.admit(context.clientInfo?.name ?? "Unknown client") else {
+                    await transport.closeAfterReply(to: context.requestID)
+                    throw MCPConnectionDenial.error
+                }
+            }
         )
     }
 
     func start() async throws {
-        Logger.server.notice("Starting MCP server for connection: \(self.connectionID)")
-
-        let connectionID = connectionID
-        try await server.start(transport: transport) { [weak self, hooks] clientInfo, _ in
-            guard self != nil else { throw MCPError.connectionClosed }
-
-            Logger.server.info("Received initialize request from client: \(clientInfo.name)")
-
-            let approved = await hooks.admit(clientInfo)
-            Logger.server.info(
-                "Approval result for connection \(connectionID): \(approved ? "Approved" : "Denied")"
-            )
-
-            guard approved else {
-                Task { [weak self] in
-                    try? await Task.sleep(for: MCPConnectionManager.denialFlushDelay)
-                    await self?.stop()
-                }
-                throw MCPConnectionDenial.error
-            }
-        }
-
-        Logger.server.notice("MCP Server started successfully for connection: \(self.connectionID)")
-
-        // Handlers go live with the transport, which can be before the
-        // initialize hook resolves. Unapproved sessions are refused per
-        // request and closed after repeated attempts.
+        if let tasks { await server.serveTasks(with: tasks) }
         await hooks.serve(server)
+        try await server.start(transport: transport)
     }
 
     func notifyToolListChanged() async {
@@ -89,9 +90,17 @@ actor MCPConnectionManager {
         }
     }
 
+    func cancelTasks() async {
+        guard let tasks, let records = try? await tasks.store.records(owner: nil) else { return }
+        for record in records where !record.status.isTerminal {
+            _ = try? await tasks.cancel(id: record.id)
+        }
+    }
+
     /// Closes the connection. The transport reports it through `hooks.closed`.
     func stop() async {
         await server.stop()
+        await cancelTasks()
         // The server reaches the transport only once it has started; a
         // connection stopped before that still has to be closed.
         await transport.disconnect()

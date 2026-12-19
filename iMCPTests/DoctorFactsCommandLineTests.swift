@@ -4,14 +4,16 @@ import XCTest
 @testable import iMCP
 
 final class DoctorFactsCommandLineTests: XCTestCase {
-    func testReportListsEveryKeychainServiceOnceAndThePathsScriptsRead() {
+    func testReportListsEveryKeychainServiceOnceAndThePathsScriptsRead() throws {
         let lines = DoctorFactsCommandLine.report().split(separator: "\n").map(String.init)
         XCTAssertEqual(lines.first, "configuration=debug")
         let prefix = "keychain-service="
         let services = lines.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
         XCTAssertEqual(services, DoctorFactsCommandLine.keychainServices)
         XCTAssertEqual(Set(services).count, services.count)
-        XCTAssertTrue(lines.contains("bundle-id=\(WireContract.appBundleIdentifier)"))
+        let host = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        XCTAssertTrue([WireContract.appBundleIdentifier, WireContract.appBundleIdentifier + ".fixture"].contains(host))
+        XCTAssertTrue(lines.contains("bundle-id=\(host)"))
         XCTAssertTrue(lines.contains("app-support-dir=\(WireContract.appSupportDirectory().path)"))
         XCTAssertTrue(lines.contains("endpoint-file=\(ListenerEndpointFile.fileURL().path)"))
     }

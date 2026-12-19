@@ -33,7 +33,7 @@ concurrency:
 
 env:
     # The pinned toolchain for the required build and the Release build.
-    XCODE_VERSION: "26.0"
+    XCODE_VERSION: "26.5"
 
 jobs:
     build:

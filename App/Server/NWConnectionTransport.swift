@@ -57,7 +57,7 @@ actor NWConnectionTransport: Transport {
         self.onClose = onClose
 
         var continuation: AsyncThrowingStream<Data, Swift.Error>.Continuation!
-        self.messageStream = AsyncThrowingStream { continuation = $0 }
+        self.messageStream = AsyncThrowingStream(bufferingPolicy: .bufferingOldest(32)) { continuation = $0 }
         self.messageContinuation = continuation
     }
 
@@ -108,8 +108,27 @@ actor NWConnectionTransport: Transport {
         await onClose()
     }
 
-    func send(_ message: Data) async throws {
+    private var sendingBytes = 0
+    private var deniedRequest: MCP.ID?
+
+    func closeAfterReply(to id: MCP.ID) {
+        deniedRequest = id
+    }
+
+    func send(_ message: Data, options: TransportSendOptions) async throws {
+        guard message.count <= WireContract.maxResponseBytes - sendingBytes else {
+            Task { await self.disconnect() }
+            throw MCPError.transportError(POSIXError(.ENOBUFS))
+        }
+        sendingBytes += message.count
+        defer { sendingBytes -= message.count }
         try await sendBytes(MessageFrameScanner.frame(message))
+        if let deniedRequest {
+            struct Reply: Decodable { let id: MCP.ID }
+            if (try? JSONDecoder().decode(Reply.self, from: message))?.id == deniedRequest {
+                Task { await self.disconnect() }
+            }
+        }
     }
 
     func receive() -> AsyncThrowingStream<Data, Swift.Error> {
@@ -151,7 +170,12 @@ actor NWConnectionTransport: Transport {
                         authChallenge = nil
                     }
                 case .message(let message):
-                    messageContinuation.yield(message)
+                    guard case .enqueued = messageContinuation.yield(message) else {
+                        Logger.server.error("Request queue exhausted. Closing connection.")
+                        messageContinuation.finish(throwing: POSIXError(.ENOBUFS))
+                        await disconnect()
+                        return
+                    }
                 case .authChallenge:
                     break  // Only the app sends challenges.
                 }

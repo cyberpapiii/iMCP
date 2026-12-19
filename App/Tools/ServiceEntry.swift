@@ -18,6 +18,7 @@ enum ServiceKind: String {
 }
 
 struct ServiceEntry {
+    let activation = ServiceActivation()
     let service: any Service
     let kind: ServiceKind
     /// A persisted UserDefaults key; it must never change.
@@ -35,5 +36,26 @@ struct ServiceEntry {
 
     static func id(of type: any Service.Type) -> String {
         String(describing: type)
+    }
+}
+
+/// Join only an outstanding prompt. Grants may change between calls.
+actor ServiceActivation {
+    private var pending: Task<Void, Error>?
+
+    func request(_ operation: @escaping @Sendable () async throws -> Void) -> Task<Void, Error> {
+        if let pending { return pending }
+        let task = Task {
+            defer { pending = nil }
+            try await operation()
+        }
+        pending = task
+        return task
+    }
+
+    func run(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        try await request(operation).value
+        try Task.checkCancellation()
     }
 }

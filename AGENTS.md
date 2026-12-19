@@ -17,6 +17,11 @@ at least one service is enabled.
 # installed app is left alone
 Scripts/install-local.sh build
 
+# With active agents, use only the inert ad-hoc fixture host. No install,
+# service pause, key file, live endpoint or app launch is needed.
+Scripts/test.sh --isolated
+Scripts/test.sh --isolated --only iMCPTests/AgentWorkloadTests
+
 # Run both test suites (CI runs the same script). It pauses the installed
 # app's watchdog and imcp-server processes, stops the app, and restores them
 # afterwards; the app suite cannot launch otherwise. A test that runs past
@@ -43,6 +48,13 @@ Do not run the `iMCP` scheme's test action through `xcodebuild` yourself. The
 always-on watchdog relaunches `/Applications/iMCP.app`, and a running installed
 app stops the test bundle from launching. Never `launchctl bootout` the
 watchdog to work around it; `Scripts/test.sh` pauses and resumes it.
+
+The isolated benchmark covers synthetic authenticated sockets, the SDK,
+catalog and tool dispatch. Never infer hardware, stdio or production throughput
+from these numbers. Tool listings are cached by protocol and task availability
+and invalidated on service changes. If per-client visibility ships, include
+the authorization policy in that cache key. Task support is connection-local.
+Keep routine tools inline and test cancellation before opting in a new service.
 
 The full-stack benchmark measures `/Applications/iMCP.app`, not an Xcode build
 product. Its `imcp-server` sessions need an approved client key; set

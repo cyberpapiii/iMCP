@@ -29,13 +29,13 @@ final class ServicePermissionTests: XCTestCase {
     /// Automation prompt; Full Disk Access and Capture never activate there.
     func testOnlyPromptablePermissionsActivateBeforeEveryToolCall() async throws {
         let prompting = PromptingService(permission: .contacts)
-        _ = try await prompting.callableTools[0]([:])
-        _ = try await prompting.callableTools[0]([:])
+        _ = try await prompting.callableTools(using: ServiceActivation())[0]([:])
+        _ = try await prompting.callableTools(using: ServiceActivation())[0]([:])
         XCTAssertEqual(prompting.activations.value, 2)
 
         for permission: ServicePermission in [.fullDiskAccess(hasPicker: true), .capture, .iCloudSignIn, .none] {
             let quiet = PromptingService(permission: permission)
-            _ = try await quiet.callableTools[0]([:])
+            _ = try await quiet.callableTools(using: ServiceActivation())[0]([:])
             XCTAssertEqual(quiet.activations.value, 0)
         }
     }

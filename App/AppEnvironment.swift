@@ -12,7 +12,8 @@ enum HostMode {
     case testHost
 
     static let current: HostMode =
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .testHost : .app
+        Bundle.main.bundleIdentifier == WireContract.appBundleIdentifier + ".fixture"
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .testHost : .app
 }
 
 /// Everything that differs between the app and the test host.

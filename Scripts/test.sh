@@ -19,6 +19,7 @@ usage() {
 Usage: Scripts/test.sh [options] [-- xcodebuild arguments...]
 
 Options:
+      --isolated         Use a separate inert, ad-hoc test host without touching installed processes
       --app-only         Run only the app suite
       --cli-only         Run only the CLI suite
       --only SPEC        Pass -only-testing:SPEC (repeatable, implies --app-only)
@@ -30,6 +31,7 @@ xcodebuild call, builds included.
 EOF
 }
 
+ISOLATED=0
 RUN_APP="1"
 RUN_CLI="1"
 BUILD="1"
@@ -38,6 +40,7 @@ passthrough=()
 
 while (($#)); do
   case "$1" in
+    --isolated) ISOLATED=1; shift ;;
     --app-only) RUN_CLI="0"; shift ;;
     --cli-only) RUN_APP="0"; shift ;;
     --only)
@@ -70,9 +73,17 @@ restore_app() {
 
 # Armed before anything is paused. An interrupt between the first SIGSTOP and a
 # later trap would leave the app dead under a frozen watchdog.
-trap restore_app EXIT
-
-if [[ "${RUN_APP}" == "1" ]]; then
+if [[ "$ISOLATED" == 1 ]]; then
+  if ((${#passthrough[@]} > 0)) || [[ "$BUILD" == 0 ]]; then
+    echo "Isolated runs require their own build and fixed build settings" >&2
+    exit 2
+  fi
+  grep -Fq "co.dododo.iMCP\$(IMCP_TEST_SUFFIX)" iMCP.xcodeproj/project.pbxproj || exit 2
+  IMCP_XCODEBUILD_DEBUG=(-configuration Debug -destination platform=macOS
+    -derivedDataPath "$IMCP_ROOT_DIR/.build/Fixtures" IMCP_TEST_SUFFIX=.fixture
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS=)
+elif [[ "${RUN_APP}" == "1" ]]; then
+  trap restore_app EXIT
   imcp_pause_relaunchers
   if [[ -n "$(imcp_app_pids)" ]]; then
     app_was_running="1"
@@ -104,6 +115,11 @@ if [[ "${BUILD}" == "1" ]]; then
     && xcodebuild -quiet build-for-testing -scheme imcp-serverTests "${common[@]}"
   [[ "${RUN_APP}" == "1" ]] \
     && xcodebuild -quiet build-for-testing -scheme iMCP "${common[@]}"
+fi
+
+if [[ "$ISOLATED" == 1 && "$RUN_APP" == 1 ]]; then
+  host="$IMCP_ROOT_DIR/.build/Fixtures/Build/Products/Debug/iMCP.app"
+  [[ "$(plutil -extract CFBundleIdentifier raw "$host/Contents/Info.plist")" == co.dododo.iMCP.fixture ]] || exit 2
 fi
 
 if [[ "${RUN_CLI}" == "1" ]]; then

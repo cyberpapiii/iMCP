@@ -46,7 +46,10 @@ private let eventsFetchEnd = ToolArgument<ParsedDate?>.date(
         "End date/time (defaults to one week from startDate; one day if startDate is date-only). \(ArgumentDescription.localTimeAssumed)",
     alias: "end"
 )
-private let eventsFetchWindow = ToolArgument(properties: eventsFetchStart.properties + eventsFetchEnd.properties) {
+private let eventsFetchWindow = ToolArgument(
+    properties: eventsFetchStart.properties + eventsFetchEnd.properties,
+    aliases: eventsFetchStart.aliases + eventsFetchEnd.aliases
+) {
     try calendarEventsFetchWindow(from: $0)
 }
 
@@ -192,7 +195,11 @@ struct EventFields {
         let documented: [any ToolArgumentDeclaration] = [
             title, start, end, calendar, location, notes, url, isAllDay, availability, alarms,
         ]
-        return ToolArgument(properties: documented.flatMap(\.properties), required: required) { arguments in
+        return ToolArgument(
+            properties: documented.flatMap(\.properties),
+            required: required,
+            aliases: documented.flatMap(\.aliases)
+        ) { arguments in
             EventFields(
                 title: try title(arguments),
                 isAllDay: try isAllDay(arguments),
@@ -571,37 +578,33 @@ final class CalendarService: Service {
 
             // EventKit's predicate only covers the date range and calendars, so the rest of
             // the filters run here, over the fetched events.
-            var events = self.eventStore.events(matching: predicate)
-
-            if try !Self.includeAllDay(arguments) {
-                events = events.filter { !$0.isAllDay }
-            }
-
-            if let searchText = try Self.query(arguments) {
-                events = events.filter {
-                    ($0.title?.localizedCaseInsensitiveContains(searchText) == true)
-                        || ($0.location?.localizedCaseInsensitiveContains(searchText) == true)
+            let limit = try Self.limit(arguments)
+            let allDay = try Self.includeAllDay(arguments)
+            let search = try Self.query(arguments)
+            let status = try Self.status(arguments)
+            let availability = try Self.availability(arguments)
+            let alarms = try Self.hasAlarms(arguments)
+            let recurring = try Self.isRecurring(arguments)
+            try Task.checkCancellation()
+            var events = [EKEvent]()
+            if limit > 0 {
+                for event in self.eventStore.events(matching: predicate) {
+                    try Task.checkCancellation()
+                    if !allDay && event.isAllDay { continue }
+                    if let status, event.status != status { continue }
+                    if let availability, event.availability != availability { continue }
+                    if let alarms, event.hasAlarms != alarms { continue }
+                    if let recurring, event.hasRecurrenceRules != recurring { continue }
+                    if let search, event.title?.localizedCaseInsensitiveContains(search) != true,
+                        event.location?.localizedCaseInsensitiveContains(search) != true
+                    {
+                        continue
+                    }
+                    events.append(event)
+                    if events.count == limit { break }
                 }
             }
-
-            if let status = try Self.status(arguments) {
-                events = events.filter { $0.status == status }
-            }
-
-            if let availability = try Self.availability(arguments) {
-                events = events.filter { $0.availability == availability }
-            }
-
-            if let hasAlarms = try Self.hasAlarms(arguments) {
-                events = events.filter { $0.hasAlarms == hasAlarms }
-            }
-
-            if let isRecurring = try Self.isRecurring(arguments) {
-                events = events.filter { $0.hasRecurrenceRules == isRecurring }
-            }
-
-            let limit = try Self.limit(arguments)
-            return events.prefix(limit).map(Event.identified)
+            return events.map(Event.identified)
         }
         Tool(
             name: "events_create",

@@ -72,7 +72,7 @@ final class LoopbackClient: @unchecked Sendable {
         try await request(
             "initialize",
             params: [
-                "protocolVersion": Version.latest,
+                "protocolVersion": Version.latestHandshake,
                 "capabilities": [String: Any](),
                 "clientInfo": ["name": clientName, "version": "1"],
             ]
@@ -102,7 +102,7 @@ final class LoopbackClient: @unchecked Sendable {
 
     struct Closed: Error {}
 
-    private func readLine() async throws -> Data {
+    func readLine() async throws -> Data {
         try await withDeadline(Self.deadline, throwing: NWError.posix(.ETIMEDOUT)) {
             while true {
                 if let newline = self.buffer.firstIndex(of: UInt8(ascii: "\n")) {
