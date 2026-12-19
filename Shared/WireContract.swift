@@ -15,6 +15,7 @@ enum WireContract {
     /// closes a connection that sends more; the CLI refuses such a message
     /// before sending it, so the session ends with a reason instead of the app
     /// dropping it mid-use.
+    static let maxResponseBytes = 128 * 1024 * 1024
     static let maxClientMessageBytes = 1_048_576
 
     static var maxClientMessageDescription: String {

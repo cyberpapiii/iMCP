@@ -388,6 +388,7 @@ final class PhotoService: Service {
 
         let geocoder = CLGeocoder()
         for entry in pending.prefix(maxGeocodeLookupsPerSearch) {
+            if Task.isCancelled { break }
             do {
                 guard
                     let name = try await Self.reverseGeocodePlaceName(

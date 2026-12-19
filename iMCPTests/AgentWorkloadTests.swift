@@ -107,3 +107,49 @@ extension AgentWorkloadTests {
         try await client.waitForClose()
     }
 }
+
+extension AgentWorkloadTests {
+    func testSaturatedServiceLeavesRoomForOtherWork() throws {
+        var budget = ExecutionBudget()
+        let busy = UUID()
+        for _ in 0 ..< 8 { try budget.begin(busy, .messages) }
+        XCTAssertThrowsError(try budget.begin(busy, .utilities))
+        let other = UUID()
+        for _ in 0 ..< 2 { try budget.begin(other, .capture) }
+        XCTAssertThrowsError(try budget.begin(UUID(), .capture))
+        try budget.begin(other, .messages)
+        budget.end(busy, .messages)
+        try budget.begin(busy, .utilities)
+        XCTAssertEqual(budget.active, 11)
+    }
+
+    func testSimultaneousClientsShareOnlyThePendingGrant() async throws {
+        let activation = ServiceActivation()
+        let gate = AsyncGate()
+        let first = await activation.request { await gate.wait() }
+        await gate.waitUntilWaiting()
+        let second = await activation.request { throw ToolFailure("Duplicate grant") }
+        await gate.open()
+        try await first.value
+        try await second.value
+        do {
+            try await activation.run { throw ToolFailure("New grant") }
+            XCTFail("A completed grant was reused")
+        } catch let failure as ToolFailure { XCTAssertEqual(failure.message, "New grant") }
+    }
+}
+
+extension AgentWorkloadTests {
+    func testRecorderCompletion() async throws {
+        let done = RecordingCompletion()
+        done.finish(true)
+        try await done.wait(timeout: .seconds(1))
+        let failed = RecordingCompletion()
+        failed.finish(false)
+        do { try await failed.wait(timeout: .seconds(1)); XCTFail() } catch is ToolFailure {}
+        do { try await RecordingCompletion().wait(timeout: .zero); XCTFail() } catch is ToolFailure {}
+        let task = Task { try await RecordingCompletion().wait(timeout: .seconds(20)) }
+        task.cancel()
+        do { try await task.value; XCTFail() } catch is CancellationError {}
+    }
+}

@@ -3,6 +3,7 @@ import MCP
 import OSLog
 
 struct ToolDefinition: Sendable {
+    let kind: ServiceKind
     let serviceID: String
     let serviceName: String
     let localTool: Tool
@@ -32,10 +33,10 @@ struct ToolCatalog: Sendable {
     static func definitions(from entries: [ServiceEntry]) throws -> [ToolDefinition] {
         var definitions: [ToolDefinition] = []
         for entry in entries {
-            for tool in entry.service.callableTools {
+            for tool in entry.service.callableTools(using: entry.activation) {
                 definitions.append(
                     ToolDefinition(
-                        serviceID: entry.id,
+                        kind: entry.kind, serviceID: entry.id,
                         serviceName: entry.name,
                         localTool: tool,
                         mcpTool: .init(
@@ -64,15 +65,6 @@ struct ToolCatalog: Sendable {
             throw ToolFailure("\(definition.serviceName) is off. Turn it on in the iMCP menu bar.")
         }
         return definition
-    }
-
-    func call(
-        named name: String,
-        arguments: [String: Value],
-        enabled enabledServiceIDs: Set<String>
-    ) async throws -> CallTool.Result {
-        let definition = try callable(named: name, enabled: enabledServiceIDs)
-        return Self.callResult(for: try await definition.localTool.callAsFunction(arguments))
     }
 
     static func callResult(for result: ToolResult) -> CallTool.Result {

@@ -137,6 +137,7 @@ final class MessageService: BookmarkedDatabaseService {
                     return searchTerm.map { entry.text.localizedCaseInsensitiveContains($0) } ?? true
                 },
                 fetchPage: { (range: Range<Date>, pageSize: Int) -> [FetchedMessage] in
+                    try Task.checkCancellation()
                     let page = try db.fetch(
                         FetchRequest<Message>(
                             predicate: .and(filters + [.dateRange(Self.representable(range))]),

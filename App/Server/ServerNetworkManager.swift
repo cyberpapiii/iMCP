@@ -38,6 +38,18 @@ actor ServerNetworkManager {
     private let listenerStatesContinuation: AsyncStream<NetworkDiscoveryManager.State>.Continuation
     private var isEnabledState = true
     private(set) var enabledServiceIDs: Set<String> = []
+    private var budget = ExecutionBudget()
+
+    private func execute(_ definition: ToolDefinition, arguments: [String: Value], id: UUID) async throws -> CallTool.Result {
+        try Task.checkCancellation()
+        guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID) else {
+            throw ToolFailure("Tool is no longer available.")
+        }
+        try budget.begin(id, definition.kind)
+        defer { budget.end(id, definition.kind) }
+        return ToolCatalog.callResult(for: try await definition.localTool(arguments))
+    }
+
     private var catalog: ToolCatalog?
 
     /// `listener` nil keeps the manager from ever listening; connections can
@@ -495,11 +507,8 @@ actor ServerNetworkManager {
                         isError: true
                     )
                 case .enabled(let catalog, let services):
-                    let result = try await catalog.call(
-                        named: params.name,
-                        arguments: params.arguments ?? [:],
-                        enabled: services
-                    )
+                    let definition = try catalog.callable(named: params.name, enabled: services)
+                    let result = try await self.execute(definition, arguments: params.arguments ?? [:], id: connectionID)
                     Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
                     return result
                 }

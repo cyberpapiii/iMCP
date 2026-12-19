@@ -180,6 +180,7 @@ final class ReadOnlySQLite {
 
         var results: [T] = []
         while limit.map({ results.count < $0 }) ?? true {
+            try Task.checkCancellation()
             let status = sqlite3_step(statement)
             if status == SQLITE_DONE { break }
             guard status == SQLITE_ROW else {
