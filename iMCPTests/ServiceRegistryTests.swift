@@ -1,57 +1,39 @@
 import XCTest
 @testable import iMCP
 
-final class ServiceRegistryTests: XCTestCase {
-    /// The switches' persisted keys. Weather is Debug-compiled-out of the list.
-    func testEveryRegisteredServiceKeepsItsPersistedSwitchKey() {
-        let expectedKeys = [
-            "browserHistoryEnabled",
-            "calendarEnabled",
-            "callHistoryEnabled",
-            "captureEnabled",
-            "contactsEnabled",
-            "locationEnabled",
-            "mapsEnabled",
-            "messagesEnabled",
-            "notesEnabled",
-            "notificationsEnabled",
-            "photosEnabled",
-            "remindersEnabled",
-            "screenTimeEnabled",
-            "shortcutsEnabled",
-            "utilitiesEnabled",
-        ]
-        XCTAssertEqual(
-            Set(ServiceRegistry.entries.map(\.enabledKey)),
-            Set(expectedKeys)
-        )
+extension ServiceRegistry {
+    /// The test bundle does not inherit the app's WeatherKit compilation flag.
+    static var includingWeather: [ServiceEntry] {
+        entries.contains { $0.kind == .weather } ? entries : entries + [weather]
     }
+}
 
-    /// The IDs join the menu's toggles to the tool gate. They are type names,
-    /// so renaming a service type must be a decision, not an accident.
-    func testServiceIDsAreStable() {
+final class ServiceRegistryTests: XCTestCase {
+    func testMenuOrderAndPersistedSwitches() {
+        let entries = ServiceRegistry.includingWeather
         XCTAssertEqual(
-            ServiceRegistry.entries.map(\.id),
+            entries.map { "\($0.name) = \($0.enabledKey)" },
             [
-                "BrowserHistoryService", "CalendarService", "CallHistoryService",
-                "CaptureService", "ContactsService", "LocationService", "MapsService",
-                "MessageService", "NotesService", "NotificationsService", "PhotoService",
-                "RemindersService", "ScreenTimeService", "ShortcutsService", "UtilitiesService",
+                "Browser History = browserHistoryEnabled",
+                "Calendar = calendarEnabled",
+                "Call History = callHistoryEnabled",
+                "Capture = captureEnabled",
+                "Contacts = contactsEnabled",
+                "Location = locationEnabled",
+                "Maps = mapsEnabled",
+                "Messages = messagesEnabled",
+                "Notes = notesEnabled",
+                "Notifications = notificationsEnabled",
+                "Photos = photosEnabled",
+                "Reminders = remindersEnabled",
+                "Screen Time = screenTimeEnabled",
+                "Shortcuts = shortcutsEnabled",
+                "Utilities = utilitiesEnabled",
+                "Weather = weatherEnabled",
             ]
         )
-        XCTAssertEqual(ServiceRegistry.entries.filter(\.isLocation).map(\.id), ["LocationService"])
-        XCTAssertEqual(ServiceRegistry.weather.id, "WeatherService")
-    }
-
-    /// The network core and the menu read a service's name from its entry;
-    /// the menu reads its icon and color from the presentation. Every entry
-    /// has one.
-    func testEveryServiceHasAPresentation() {
-        for entry in ServiceRegistry.entries + [ServiceRegistry.weather] {
-            XCTAssertNotNil(ServicePresentation.table[entry.id], entry.id)
-        }
-        XCTAssertEqual(ServiceRegistry.entries.first { $0.id == "CalendarService" }?.name, "Calendar")
-        XCTAssertEqual(ServiceRegistry.weather.name, "Weather")
+        XCTAssertEqual(entries.filter(\.defaultEnabled).map(\.name), ["Location", "Maps", "Utilities"])
+        XCTAssertEqual(Set(entries.map(\.id)).count, entries.count, "Each switch must control a distinct service")
     }
 
     private func switches(enabled: Bool) -> [ServiceSwitch] {

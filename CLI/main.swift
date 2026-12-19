@@ -16,7 +16,16 @@ var log = Logger(label: "me.mattt.iMCP.server") { StreamLogHandler.standardError
 
 CLIBootstrap.runEarlyExitCommandsIfNeeded()
 
-let cliPairingCode = CLIBootstrap.resolvedPairingCode()
+let cliPairingCode: String?
+do {
+    cliPairingCode = try CLIBootstrap.resolvedPairingCode(
+        from: CommandLine.arguments,
+        environment: ProcessInfo.processInfo.environment
+    )
+} catch {
+    fputs("error: \(error)\n", stderr)
+    exit(1)
+}
 
 // Both `.gracefullyShutdownGroup` behaviors are load-bearing. `MCPService.run()`
 // returns when the connection to the menubar app drops, and under the library

@@ -1,6 +1,13 @@
 import CoreLocation
 import MapKit
 
+extension CLLocationCoordinate2D {
+    func distance(to other: CLLocationCoordinate2D) -> CLLocationDistance {
+        CLLocation(latitude: latitude, longitude: longitude)
+            .distance(from: CLLocation(latitude: other.latitude, longitude: other.longitude))
+    }
+}
+
 /// Turns the recorded track, one position every few minutes, into the way
 /// it was most likely travelled. Each step between two positions is judged
 /// by its length and the time it took: a few steps apart is drawn as it is,
@@ -31,7 +38,7 @@ enum RouteMatching {
         to: CLLocationCoordinate2D,
         seconds: TimeInterval
     ) -> Travel {
-        let meters = distance(from, to)
+        let meters = from.distance(to: to)
         guard meters >= shortestRoutedMeters else { return .near }
         let speed = meters / max(seconds, 1)
         if speed > flightSpeed { return .flight }
@@ -43,7 +50,7 @@ enum RouteMatching {
     /// while their phone sleeps. Nine hours without a fix between two
     /// continents was a flight.
     static func isFlight(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D, seconds: TimeInterval) -> Bool {
-        travel(from: from, to: to, seconds: seconds) == .flight || distance(from, to) > longestDrive
+        travel(from: from, to: to, seconds: seconds) == .flight || from.distance(to: to) > longestDrive
     }
 
     /// Farther than this across a hole in the record is taken as a flight.
@@ -195,7 +202,7 @@ enum RouteMatching {
     )
         -> Bool
     {
-        routeMeters <= distance(from, to) * 2.2 + 300
+        routeMeters <= from.distance(to: to) * 2.2 + 300
     }
 
     /// Points along the shortest path over the globe, the line a plane flies.
@@ -264,11 +271,6 @@ enum RouteMatching {
             }
         }
         return points.indices.filter { keep[$0] }.map { points[$0] }
-    }
-
-    private static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
-        CLLocation(latitude: a.latitude, longitude: a.longitude)
-            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
     }
 }
 

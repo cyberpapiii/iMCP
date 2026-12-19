@@ -354,10 +354,7 @@ final class ICloudSession: ObservableObject {
         do {
             switch try await client.signIn(accountName: accountName, password: password) {
             case .signedIn(let account):
-                guard case .signingIn(attempt) = phase else { return }
-                let outcome = await client.verify(account)
-                guard case .signingIn(attempt) = phase else { return }
-                land(outcome, after: .manualSignIn)
+                await verifyManualSignIn(account, attempt: attempt)
             case .needsTwoFactorCode(let delivery):
                 guard case .signingIn(attempt) = phase else { return }
                 transition(to: .awaitingCode(delivery))
@@ -374,13 +371,17 @@ final class ICloudSession: ObservableObject {
         transition(to: .signingIn(attempt))
         do {
             let account = try await client.submitTwoFactorCode(code)
-            guard case .signingIn(attempt) = phase else { return }
-            let outcome = await client.verify(account)
-            guard case .signingIn(attempt) = phase else { return }
-            land(outcome, after: .manualSignIn)
+            await verifyManualSignIn(account, attempt: attempt)
         } catch {
             await landManualFailure(error, of: attempt, codeStep: delivery)
         }
+    }
+
+    private func verifyManualSignIn(_ account: ICloudAccount, attempt: Attempt) async {
+        guard case .signingIn(attempt) = phase else { return }
+        let outcome = await client.verify(account)
+        guard case .signingIn(attempt) = phase else { return }
+        land(outcome, after: .manualSignIn)
     }
 
     /// A rejected code returns to the code field: the password was accepted,

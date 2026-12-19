@@ -10,14 +10,8 @@ struct ContentView: View {
     let showSettings: @MainActor () -> Void
     let guidance: GuidanceRouter
 
-    private var serviceSwitches: [ServiceSwitch] {
-        serverController.serviceSwitches
-    }
-
     var body: some View {
-        // Each `isEnabled` is a read from storage, so the toggles are read
-        // once here and everything below works from the answer.
-        let enabledIDs = Set(serviceSwitches.filter(\.isEnabled).map(\.id))
+        let enabledIDs = serverController.enabledServiceIDs
         let isServerEnabled = serverController.isServerEnabled
         let locationIsEnabled = serverController.isLocationEnabled
         let troubledRows = appStatus.status.rowsNeedingOwner
@@ -64,7 +58,7 @@ struct ContentView: View {
                         ),
                         spacing: Spacing.xxs
                     ) {
-                        ForEach(serviceSwitches) { config in
+                        ForEach(serverController.serviceSwitches) { config in
                             ServiceToggleView(
                                 config: config,
                                 isOn: enabledIDs.contains(config.id),

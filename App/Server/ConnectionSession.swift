@@ -45,9 +45,8 @@ enum ConnectionPhase: Equatable {
 /// `ServerNetworkManager` keeps one per accepted socket.
 struct ConnectionSession: Equatable {
     enum Admission: Equatable {
-        /// In without asking. `pairsByCode` saves the verified key on the way.
-        case admit(pairsByCode: Bool)
-        case ask
+        case admit(pairingFingerprint: String?)
+        case ask(verifiedFingerprint: String?)
         case deny(DenialReason)
     }
 
@@ -70,15 +69,6 @@ struct ConnectionSession: Equatable {
         self.phase = phase
     }
 
-    var verifiedFingerprint: String? {
-        switch auth {
-        case .verifiedUnpaired(let fingerprint), .preAuthenticated(let fingerprint, _):
-            return fingerprint
-        case .none, .invalidSignature:
-            return nil
-        }
-    }
-
     var isApproved: Bool { phase == .approved }
 
     /// Neither approved nor parked on the person's answer.
@@ -89,12 +79,14 @@ struct ConnectionSession: Equatable {
     /// about; a broken or forged handshake is refused without asking.
     func admission(hasRoomToAwaitApproval: Bool) -> Admission {
         switch auth {
-        case .preAuthenticated(_, let byCode):
-            return .admit(pairsByCode: byCode)
+        case .preAuthenticated(let fingerprint, let byCode):
+            return .admit(pairingFingerprint: byCode ? fingerprint : nil)
         case .invalidSignature:
             return .deny(.invalidSignature)
-        case .none, .verifiedUnpaired:
-            return hasRoomToAwaitApproval ? .ask : .deny(.approvalQueueFull)
+        case .none:
+            return hasRoomToAwaitApproval ? .ask(verifiedFingerprint: nil) : .deny(.approvalQueueFull)
+        case .verifiedUnpaired(let fingerprint):
+            return hasRoomToAwaitApproval ? .ask(verifiedFingerprint: fingerprint) : .deny(.approvalQueueFull)
         }
     }
 

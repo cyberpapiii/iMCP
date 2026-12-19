@@ -428,7 +428,8 @@ final class LocationHistoryStoreTests: XCTestCase {
             people: [FindMyPerson(id: nil, name: "Sam", isMe: true, devices: [old, new])]
         )
 
-        XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: "old-phone")?.id, "old-phone")
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { "old-phone" })
+        XCTAssertEqual(sampler.phoneToTrack(in: snapshot)?.id, "old-phone")
         XCTAssertEqual(LocationSampler.samples(from: snapshot, chosen: "old-phone").map(\.deviceID), ["old-phone"])
         XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: nil)?.id, "new-phone")
         XCTAssertEqual(LocationSampler.phoneToTrack(in: snapshot, chosen: "sold-phone")?.id, "new-phone")
@@ -653,7 +654,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             horizontalAccuracyMeters: 5,
             timestamp: Date(timeIntervalSince1970: 1_700_000_456)
         )
-        let sampler = LocationSampler(store: store, peopleLoader: { [fix] })
+        let sampler = LocationSampler(store: store, peopleLoader: { [fix] }, chosenPhone: { nil })
         await sampler.sampleOnce(webClient: nil)
 
         let rows = try await store.samples(
@@ -683,7 +684,8 @@ final class LocationHistoryStoreTests: XCTestCase {
                 await gate.wait()
                 try Task.checkCancellation()
                 return [fix]
-            }
+            },
+            chosenPhone: { nil }
         )
         let sample = Task { await sampler.sampleOnce(webClient: nil) }
         await gate.waitUntilWaiting()
@@ -784,7 +786,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             ),
             clientID: "client-id"
         )
-        let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { moment })
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { moment }, chosenPhone: { nil })
 
         await sampler.sampleOnce(webClient: client)
 
@@ -794,7 +796,7 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     func testStoppingTheSamplerClearsItsLastFailure() async {
-        let sampler = LocationSampler(store: store, peopleLoader: { [] })
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil })
         await sampler.sampleOnce(webClient: failingClient())
         let failed = await sampler.currentStatus()
         XCTAssertEqual(failed.lastFailure, "URLError")
@@ -806,7 +808,7 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     func testACancelledTickLeavesTheStatusAlone() async {
-        let sampler = LocationSampler(store: store, peopleLoader: { [] })
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil })
         let client = failingClient()
         let tick = Task {
             withUnsafeCurrentTask { $0?.cancel() }
@@ -847,7 +849,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             clientID: "client-id"
         )
         let clock = SamplerClock()
-        let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { clock.now })
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { clock.now }, chosenPhone: { nil })
 
         await sampler.sampleOnce(webClient: client)
         await sampler.sampleOnce(webClient: client)
@@ -879,7 +881,7 @@ final class LocationHistoryStoreTests: XCTestCase {
         )
         let offline = ScriptedTransport()
         offline.fail("initClient", with: URLError(.notConnectedToInternet))
-        let sampler = LocationSampler(store: store, peopleLoader: { [] })
+        let sampler = LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil })
         await sampler.sampleOnce(
             webClient: FindMyClient(transport: offline, account: account, clientID: "client-id")
         )

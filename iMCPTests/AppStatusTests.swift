@@ -146,11 +146,11 @@ final class AppStatusTests: XCTestCase {
         }
     }
 
-    private func serviceSwitch(_ service: any Service, named name: String, isOn: @escaping () -> Bool = { true })
+    private func serviceSwitch(_ service: any Service, isOn: @escaping () -> Bool = { true })
         -> ServiceSwitch
     {
         ServiceSwitch(
-            entry: ServiceEntry(service: service, name: name, enabledKey: "unused", defaultEnabled: true),
+            entry: ServiceEntry(service: service, kind: .messages, enabledKey: "unused", defaultEnabled: true),
             isEnabled: isOn,
             setEnabled: { _ in }
         )
@@ -183,7 +183,7 @@ final class AppStatusTests: XCTestCase {
         var granted = false
         let mayHaveChanged = PassthroughSubject<Void, Never>()
         let model = statusModel(
-            switches: [serviceSwitch(DatabaseService(), named: "Messages")],
+            switches: [serviceSwitch(DatabaseService())],
             fullDiskAccessGranted: { granted },
             grantMayHaveChanged: mayHaveChanged.eraseToAnyPublisher()
         )
@@ -205,7 +205,7 @@ final class AppStatusTests: XCTestCase {
     /// Disk Access row, which all read one answer.
     @MainActor
     func testAGrantMadeAnywhereReachesEverySurfaceWithoutARefresh() async {
-        let messages = serviceSwitch(DatabaseService(), named: "Messages")
+        let messages = serviceSwitch(DatabaseService())
         let model = statusModel(switches: [messages], fullDiskAccessGranted: { false })
         await model.settle()
         XCTAssertEqual(model.status.serviceAccess, [messages.id: false])
@@ -291,7 +291,7 @@ final class AppStatusTests: XCTestCase {
         setOn: @escaping (Bool) -> Void
     ) -> ServiceSwitch {
         ServiceSwitch(
-            entry: ServiceEntry(service: service, name: "Service", enabledKey: "unused", defaultEnabled: true),
+            entry: ServiceEntry(service: service, kind: .messages, enabledKey: "unused", defaultEnabled: true),
             isEnabled: isOn,
             setEnabled: setOn
         )
@@ -304,7 +304,7 @@ final class AppStatusTests: XCTestCase {
     func testFullDiskAccessIsTheGrantOrEveryDependentReachingItsData() async {
         var isOn = true
         let service = DatabaseService()
-        let messages = serviceSwitch(service, named: "Messages", isOn: { isOn })
+        let messages = serviceSwitch(service, isOn: { isOn })
         var granted = true
         let model = statusModel(switches: [messages], fullDiskAccessGranted: { granted })
         await model.settle()

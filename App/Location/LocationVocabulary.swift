@@ -31,6 +31,10 @@ enum LocationSubjectKey {
         return .name(argument)
     }
 
+    static func ambiguousName(_ name: String, identifiers: [String]) -> String {
+        "More than one Find My person is named \"\(name)\". Use one of these identifiers: \(identifiers.joined(separator: ", "))."
+    }
+
     static func isFriend(_ identifier: String) -> Bool {
         identifier.hasPrefix(friendPrefix)
     }

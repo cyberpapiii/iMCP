@@ -32,18 +32,16 @@ struct SettingsView: View {
                     max: DesignTokens.Size.settingsSidebarWidth
                 )
         } detail: {
-            // A new page fades in over the old one rather than replacing it
-            // by a cut.
             ZStack {
                 detail(for: pane)
                     .id(pane)
                     .transition(.opacity)
             }
             .motion(.quick, value: pane)
-            .toolbar { pageToolbar(title: pane.title) }
+            .toolbar { pageToolbar(title: pane.page.title) }
             .toolbar(removing: .title)
         }
-        .navigationTitle(pane.title)
+        .navigationTitle(pane.page.title)
         .frame(width: DesignTokens.Size.settingsWindowWidth, height: DesignTokens.Size.settingsWindowHeight)
         .onChange(of: selection) { _, pane in
             if let pane { history.visit(pane) }
@@ -106,14 +104,15 @@ struct SettingsView: View {
                     }
                 }
                 ForEach(SettingsPane.Group.allCases, id: \.self) { group in
-                    let panes = visible.filter { $0.group == group }
+                    let panes = visible.filter { $0.page.group == group }
                     if !panes.isEmpty {
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                             ForEach(panes) { pane in
+                                let page = pane.page
                                 sidebarRow(pane) {
                                     HStack(spacing: DesignTokens.Spacing.md) {
-                                        SettingsIcon(systemName: pane.systemImage, color: pane.color)
-                                        SidebarTitle(text: pane.title)
+                                        SettingsIcon(systemName: page.systemImage, color: page.color)
+                                        SidebarTitle(text: page.title)
                                     }
                                 }
                             }
@@ -415,7 +414,7 @@ struct PermissionsSettingsView: View {
         // Each `isEnabled` is a read from storage, so the switches are read
         // once here and the rows are handed the answer. A row that read its
         // own would not be asked again when one flips in the menu.
-        let enabledIDs = Set(serverController.serviceSwitches.filter(\.isEnabled).map(\.id))
+        let enabledIDs = serverController.enabledServiceIDs
         let status = appStatus.status
         let serviceStatus = { (config: ServiceSwitch) in
             enabledIDs.contains(config.id)
@@ -535,8 +534,8 @@ private struct ServicePermissionRow: View {
 
     var body: some View {
         PermissionRow(
-            systemName: ServicePresentation.of(config.id).iconName,
-            color: ServicePresentation.of(config.id).color,
+            systemName: config.presentation.iconName,
+            color: config.presentation.color,
             title: config.name,
             status: status
         ) {

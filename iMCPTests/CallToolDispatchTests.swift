@@ -206,12 +206,7 @@ final class ToolAnnotationTests: XCTestCase {
         """
 
     func testEveryToolAnnotationMatchesTheTable() throws {
-        // Weather is registered only in Release builds; its tools ship all the same.
-        var entries = ServiceRegistry.entries
-        if !entries.contains(where: { $0.service is WeatherService }) {
-            entries.append(ServiceRegistry.weather)
-        }
-        let definitions = try ToolCatalog.definitions(from: entries)
+        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.includingWeather)
 
         var expected: [String: (effect: String, reach: String)] = [:]
         for line in Self.table.split(separator: "\n") {

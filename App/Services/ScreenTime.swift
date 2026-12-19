@@ -139,10 +139,27 @@ final class ScreenTimeService: BookmarkedDatabaseService {
 }
 
 struct KnowledgeDatabase {
-    /// The local calendar day a session counts towards. A session that began
-    /// before the range is bucketed on the range's first day, not outside it.
-    private static let day =
-        "date(MAX(ZSTARTDATE, ?1) + \(Int(Date.timeIntervalBetween1970AndReferenceDate)), 'unixepoch', 'localtime')"
+    /// Screen Time buckets the entire overlap by its first local day, even for a session
+    /// that began before the requested range.
+    private static let sessions = """
+        WITH clipped AS (
+            SELECT ZOBJECT.*, MAX(ZSTARTDATE, ?1) AS started, MIN(ZENDDATE, ?2) AS ended
+            FROM ZOBJECT
+            WHERE ZSTARTDATE < ?2 AND ZENDDATE > ?1
+        ), sessions AS (
+            SELECT clipped.*, ended - started AS seconds,
+                   date(started + \(Int(Date.timeIntervalBetween1970AndReferenceDate)), 'unixepoch', 'localtime') AS day
+            FROM clipped
+        )
+        """
+
+    private static let appSessions = """
+        \(sessions), appSessions AS (
+            SELECT day, ZVALUESTRING AS bundle, seconds
+            FROM sessions
+            WHERE ZSTREAMNAME = '/app/usage' AND ZVALUESTRING IS NOT NULL
+        )
+        """
 
     let connection: ReadOnlySQLite
 
@@ -164,15 +181,10 @@ struct KnowledgeDatabase {
 
     func fetchUsage(start: Date, end: Date, limit: Int) throws -> [Value] {
         let sql = """
-            SELECT ZVALUESTRING AS bundle,
-                   SUM(MIN(ZENDDATE, ?2) - MAX(ZSTARTDATE, ?1)) AS total,
-                   COUNT(*) AS sessions
-            FROM ZOBJECT
-            WHERE ZSTREAMNAME = '/app/usage'
-              AND ZVALUESTRING IS NOT NULL
-              AND ZSTARTDATE < ?2
-              AND ZENDDATE > ?1
-            GROUP BY ZVALUESTRING
+            \(Self.appSessions)
+            SELECT bundle, SUM(seconds) AS total, COUNT(*) AS sessions
+            FROM appSessions
+            GROUP BY bundle
             ORDER BY total DESC
             LIMIT ?3
             """
@@ -189,20 +201,11 @@ struct KnowledgeDatabase {
     /// Local-time day buckets match the Screen Time UI.
     func fetchDailyUsage(start: Date, end: Date, limit: Int) throws -> [Value] {
         let sql = """
+            \(Self.appSessions)
             SELECT day, bundle, total, sessions FROM (
-                SELECT \(Self.day) AS day,
-                       ZVALUESTRING AS bundle,
-                       SUM(MIN(ZENDDATE, ?2) - MAX(ZSTARTDATE, ?1)) AS total,
-                       COUNT(*) AS sessions,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY \(Self.day)
-                           ORDER BY SUM(MIN(ZENDDATE, ?2) - MAX(ZSTARTDATE, ?1)) DESC
-                       ) AS rank
-                FROM ZOBJECT
-                WHERE ZSTREAMNAME = '/app/usage'
-                  AND ZVALUESTRING IS NOT NULL
-                  AND ZSTARTDATE < ?2
-                  AND ZENDDATE > ?1
+                SELECT day, bundle, SUM(seconds) AS total, COUNT(*) AS sessions,
+                       ROW_NUMBER() OVER (PARTITION BY day ORDER BY SUM(seconds) DESC) AS rank
+                FROM appSessions
                 GROUP BY day, bundle
             )
             WHERE rank <= ?3
@@ -222,16 +225,15 @@ struct KnowledgeDatabase {
     /// Domain is on the structured-metadata row, not on ZOBJECT.
     func fetchWebUsage(start: Date, end: Date, limit: Int) throws -> [Value] {
         let sql = """
+            \(Self.sessions)
             SELECT metadata.Z_DKDIGITALHEALTHMETADATAKEY__WEBDOMAIN AS domain,
-                   SUM(MIN(object.ZENDDATE, ?2) - MAX(object.ZSTARTDATE, ?1)) AS total,
+                   SUM(object.seconds) AS total,
                    COUNT(*) AS visits
-            FROM ZOBJECT object
+            FROM sessions object
             JOIN ZSTRUCTUREDMETADATA metadata
               ON object.ZSTRUCTUREDMETADATA = metadata.Z_PK
             WHERE object.ZSTREAMNAME = '/app/webUsage'
               AND metadata.Z_DKDIGITALHEALTHMETADATAKEY__WEBDOMAIN IS NOT NULL
-              AND object.ZSTARTDATE < ?2
-              AND object.ZENDDATE > ?1
             GROUP BY domain
             ORDER BY total DESC
             LIMIT ?3
@@ -248,15 +250,10 @@ struct KnowledgeDatabase {
 
     func fetchDeviceActivity(start: Date, end: Date) throws -> [Value] {
         let sql = """
-            SELECT \(Self.day) AS day,
-                   SUM(MIN(ZENDDATE, ?2) - MAX(ZSTARTDATE, ?1)) AS total,
-                   MIN(MAX(ZSTARTDATE, ?1)) AS firstOn,
-                   MAX(MIN(ZENDDATE, ?2)) AS lastOff
-            FROM ZOBJECT
-            WHERE ZSTREAMNAME = '/display/isBacklit'
-              AND ZVALUEINTEGER = 1
-              AND ZSTARTDATE < ?2
-              AND ZENDDATE > ?1
+            \(Self.sessions)
+            SELECT day, SUM(seconds) AS total, MIN(started) AS firstOn, MAX(ended) AS lastOff
+            FROM sessions
+            WHERE ZSTREAMNAME = '/display/isBacklit' AND ZVALUEINTEGER = 1
             GROUP BY day
             ORDER BY day ASC
             """

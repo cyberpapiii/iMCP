@@ -48,7 +48,7 @@ actor LocationSampler {
         store: LocationHistoryStore,
         peopleLoader: @escaping @Sendable () async throws -> [FindMyFriendHistoryFix],
         now: @escaping @Sendable () -> Date = { Date() },
-        chosenPhone: @escaping @Sendable () -> String? = TrackedPhoneChoice.saved.read
+        chosenPhone: @escaping @Sendable () -> String?
     ) {
         self.store = store
         self.peopleLoader = peopleLoader
@@ -219,6 +219,10 @@ actor LocationSampler {
 
     /// The chosen iPhone while the account still has it, whatever the others
     /// report; otherwise the one seen most recently.
+    nonisolated func phoneToTrack(in snapshot: FindMySnapshot) -> FindMyDevice? {
+        Self.phoneToTrack(in: snapshot, chosen: chosenPhone())
+    }
+
     static func phoneToTrack(in snapshot: FindMySnapshot, chosen: String?) -> FindMyDevice? {
         let phones = ownPhones(in: snapshot)
         if let chosen, let phone = phones.first(where: { $0.id == chosen }) {

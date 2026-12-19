@@ -43,17 +43,13 @@ enum ClientKeyStore {
         keychain: KeychainItemCalls = live
     ) -> ClientKeyRotationResult? {
         guard let oldKey = loadSigningKey(from: location, keychain: keychain) else { return nil }
-        let oldFingerprint = publicKeyFingerprint(for: oldKey)
+        let oldFingerprint = AuthPreamble.clientPublicKeyFingerprint(from: oldKey.publicKey)
         let newKey = P256.Signing.PrivateKey()
         guard persistSigningKey(newKey, to: location, keychain: keychain) else { return nil }
         return ClientKeyRotationResult(
             oldFingerprint: oldFingerprint,
-            newFingerprint: publicKeyFingerprint(for: newKey)
+            newFingerprint: AuthPreamble.clientPublicKeyFingerprint(from: newKey.publicKey)
         )
-    }
-
-    static func publicKeyFingerprint(for privateKey: P256.Signing.PrivateKey) -> String {
-        AuthPreamble.clientPublicKeyFingerprint(from: privateKey.publicKey)
     }
 
     /// A new key is made only where none exists. A Keychain that could not

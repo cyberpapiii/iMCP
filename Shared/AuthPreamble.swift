@@ -16,8 +16,6 @@ enum AuthPreamble {
     /// Byte length of `P256.Signing.PublicKey.rawRepresentation` on Apple platforms.
     static let publicKeyLength = 64
     static let signatureLength = 64
-    static let maxPairingCodeLength = 8
-    static let minPairingCodeLength = 6
 
     static let challengeFrameLength =
         challengeMagic.count + 1 + MemoryLayout<uuid_t>.size + nonceLength

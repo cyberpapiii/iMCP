@@ -16,9 +16,11 @@ enum LocationEnvironment {
     /// One queue for the Location window's Maps requests.
     static let mapsPacer = MapsPacer()
     static let router = AppleMapsRouter(pacer: mapsPacer)
+    private static let trackedPhone = TrackedPhoneChoice.saved
     static let sampler: LocationSampler = LocationSampler(
         store: history,
-        peopleLoader: { try await peopleReadiness.historyFixes() }
+        peopleLoader: { try await peopleReadiness.historyFixes() },
+        chosenPhone: trackedPhone.read
     )
     static let peopleReadiness: FindMyPeopleReadiness = .production(
         quiescePeopleSampling: { await sampler.quiescePeople() },
@@ -28,7 +30,8 @@ enum LocationEnvironment {
         history: history,
         readiness: peopleReadiness,
         bootstrap: FindMyPeopleBootstrap(readiness: peopleReadiness),
-        phones: { await service.ownPhones() }
+        phones: { await service.ownPhones() },
+        trackedPhone: trackedPhone
     )
     static let service: LocationService = LocationService(
         peopleReadiness: peopleReadiness,

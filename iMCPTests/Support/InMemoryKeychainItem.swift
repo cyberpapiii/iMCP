@@ -19,6 +19,7 @@ final class InMemoryKeychainItem: @unchecked Sendable {
     private var saveCount = 0
     private var failingAttempts: [Int: OSStatus] = [:]
     private var failureAfterSaves: (saves: Int, status: OSStatus)?
+    private let loadsStarted = CountLatch()
     private let savesStarted = CountLatch()
 
     init(_ data: Data? = nil, loadFailure: OSStatus? = nil, failSave: Bool = false, failDelete: Bool = false) {
@@ -76,6 +77,10 @@ final class InMemoryKeychainItem: @unchecked Sendable {
     /// Saves attempted so far, failed ones included.
     var saves: Int { lock.withLock { saveCount } }
 
+    func waitForLoads(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        await loadsStarted.wait(count: count, what: "Keychain reads started", file: file, line: line)
+    }
+
     /// Returns once `count` saves have started, held ones included, or fails
     /// the test after `CountLatch.deadline`.
     func waitForSaves(_ count: Int = 1, file: StaticString = #filePath, line: UInt = #line) async {
@@ -98,6 +103,8 @@ final class InMemoryKeychainItem: @unchecked Sendable {
             loadCount += 1
             return (loadCount, self.gate)
         }
+        let loadsStarted = loadsStarted
+        Task { await loadsStarted.reach(attempt) }
         gate?.wait()
         return lock.withLock {
             guard let status = failure(onAttempt: attempt) else { return stored.map { .data($0) } ?? .missing }

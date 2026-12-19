@@ -45,8 +45,7 @@ enum FindMyPeopleToolError: Error, ClientFacingError, Equatable {
         case .friendNotFound(let query):
             return "No Find My friend matches \"\(query)\". Call location_friends for current names and identifiers."
         case .ambiguousName(let name, let identifiers):
-            return
-                "More than one Find My person is named \"\(name)\". Use one of these identifiers: \(identifiers.joined(separator: ", "))."
+            return LocationSubjectKey.ambiguousName(name, identifiers: identifiers)
         }
     }
 }

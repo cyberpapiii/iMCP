@@ -208,7 +208,7 @@ enum LocationTimelineItems {
             let match = groups.firstIndex { group in
                 if let place = visit.place { return group.place?.id == place.id }
                 return group.place == nil
-                    && distance(CLLocationCoordinate2D(latitude: group.latitude, longitude: group.longitude), centre)
+                    && CLLocationCoordinate2D(latitude: group.latitude, longitude: group.longitude).distance(to: centre)
                         < pinMergeMeters
             }
             let weight = max(visit.observedDuration, 1)
@@ -271,7 +271,7 @@ enum LocationTimelineItems {
             for index in 1 ..< max(1, path.points.count) {
                 let a = path.points[index - 1]
                 let b = path.points[index]
-                let steps = Int(distance(a, b) / spacing)
+                let steps = Int(a.distance(to: b) / spacing)
                 guard steps > 0 else { continue }
                 for step in 1 ... steps {
                     let t = Double(step) / Double(steps + 1)
@@ -398,6 +398,10 @@ enum LocationTimelineItems {
         date.formatted(date: .omitted, time: .shortened)
     }
 
+    private static func sameCoordinates(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {
+        lhs.latitude == rhs.latitude && lhs.longitude == rhs.longitude
+    }
+
     /// Track segments the map may draw as a solid line: consecutive usable
     /// samples closer in time than the gap rule. Anything wider is a gap and
     /// is drawn dashed, because a straight line across an hour of silence
@@ -417,12 +421,9 @@ enum LocationTimelineItems {
         }
 
         static func == (lhs: Segment, rhs: Segment) -> Bool {
-            lhs.points.count == rhs.points.count
-                && lhs.times == rhs.times
+            lhs.times == rhs.times
                 && lhs.stops == rhs.stops
-                && zip(lhs.points, rhs.points).allSatisfy {
-                    $0.latitude == $1.latitude && $0.longitude == $1.longitude
-                }
+                && lhs.points.elementsEqual(rhs.points, by: LocationTimelineItems.sameCoordinates)
         }
     }
 
@@ -438,10 +439,7 @@ enum LocationTimelineItems {
 
         static func == (lhs: ColourRun, rhs: ColourRun) -> Bool {
             lhs.progress == rhs.progress
-                && lhs.points.count == rhs.points.count
-                && zip(lhs.points, rhs.points).allSatisfy {
-                    $0.latitude == $1.latitude && $0.longitude == $1.longitude
-                }
+                && lhs.points.elementsEqual(rhs.points, by: LocationTimelineItems.sameCoordinates)
         }
     }
 
@@ -494,7 +492,7 @@ enum LocationTimelineItems {
         let paths = segments.map(\.points).filter { $0.count > 1 }
         var total: CLLocationDistance = 0
         for path in paths {
-            for index in 1 ..< path.count { total += distance(path[index - 1], path[index]) }
+            for index in 1 ..< path.count { total += path[index - 1].distance(to: path[index]) }
         }
         guard total > 0 else {
             return paths.map { ColourRun(points: $0, progress: 0) }
@@ -508,7 +506,7 @@ enum LocationTimelineItems {
             var points: [CLLocationCoordinate2D] = [path[0]]
             var current = band(travelled)
             for index in 1 ..< path.count {
-                travelled += distance(path[index - 1], path[index])
+                travelled += path[index - 1].distance(to: path[index])
                 let next = band(travelled)
                 if next != current {
                     runs.append(ColourRun(points: points, progress: progress(of: current, steps: steps)))
@@ -522,11 +520,6 @@ enum LocationTimelineItems {
             }
         }
         return runs
-    }
-
-    private static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
-        CLLocation(latitude: a.latitude, longitude: a.longitude)
-            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
     }
 
     private static func progress(of band: Int, steps: Int) -> Double {

@@ -102,6 +102,29 @@ private func copyCoordinates(latitude: Double, longitude: Double) {
     )
 }
 
+private struct PlaceSaveActions: View {
+    @ObservedObject var model: LocationWindowModel
+    let title: String
+    let name: String
+    var hasLocation = true
+    let close: () -> Void
+    let save: () -> Void
+
+    func submit() {
+        if model.savedPlace == nil { save() } else { close() }
+    }
+
+    var body: some View {
+        Button("Cancel", action: close)
+            .keyboardShortcut(.cancelAction)
+        Button(action: submit) {
+            DoneLabel(title: title, isDone: model.savedPlace != nil, announcement: "Place saved")
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(!hasLocation || NamedPlace.name(from: name) == nil)
+    }
+}
+
 struct NamePlaceSheet: View {
     @ObservedObject var model: LocationWindowModel
     let visit: Visit
@@ -116,6 +139,13 @@ struct NamePlaceSheet: View {
     @FocusState private var nameIsFocused: Bool
 
     var body: some View {
+        let actions = PlaceSaveActions(
+            model: model,
+            title: "Save",
+            name: name,
+            close: { model.sheet = nil },
+            save: save
+        )
         PlaceSheetFrame(
             title: visit.place.map { "Rename \($0.name)" } ?? "Name this place",
             caption:
@@ -160,7 +190,7 @@ struct NamePlaceSheet: View {
             TextField("Name (Home, Gym, Office…)", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($nameIsFocused)
-                .onSubmit(save)
+                .onSubmit(actions.submit)
 
             RadiusRow(radius: $radius, range: radiusRange)
 
@@ -184,13 +214,7 @@ struct NamePlaceSheet: View {
                 .motion(.quick, value: kind)
             }
         } actions: {
-            Button("Cancel") { model.sheet = nil }
-                .keyboardShortcut(.cancelAction)
-            Button(action: save) {
-                DoneLabel(title: "Save", isDone: model.savedPlace != nil, announcement: "Place saved")
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(NamedPlace.name(from: name) == nil)
+            actions
         }
         .defaultFocus($nameIsFocused, true)
         .onAppear {
@@ -220,11 +244,6 @@ struct NamePlaceSheet: View {
     }
 
     private func save() {
-        // Already saved: a second press only closes the sheet sooner.
-        guard model.savedPlace == nil else {
-            model.sheet = nil
-            return
-        }
         let visit = visit
         let name = name
         let radius = radius
@@ -322,17 +341,14 @@ struct AddPlaceSheet: View {
                     .transition(.reveal())
             }
         } actions: {
-            Button("Cancel", action: close)
-                .keyboardShortcut(.cancelAction)
-            Button(action: save) {
-                DoneLabel(
-                    title: editing == nil ? "Add Place" : "Save Changes",
-                    isDone: model.savedPlace != nil,
-                    announcement: "Place saved"
-                )
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(chosen == nil || NamedPlace.name(from: name) == nil)
+            PlaceSaveActions(
+                model: model,
+                title: editing == nil ? "Add Place" : "Save Changes",
+                name: name,
+                hasLocation: chosen != nil,
+                close: close,
+                save: save
+            )
         }
         .motion(.surface, value: chosen)
         .motion(.surface, value: search)
@@ -494,11 +510,6 @@ struct AddPlaceSheet: View {
     }
 
     private func save() {
-        // Already saved: a second press only closes the sheet sooner.
-        guard model.savedPlace == nil else {
-            close()
-            return
-        }
         guard let chosen else { return }
         let name = name
         let radius = radius

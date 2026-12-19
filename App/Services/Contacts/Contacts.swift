@@ -146,7 +146,6 @@ final class ContactsService: Service {
                 )
             }
 
-            // Filter before limiting, so skipped cards never use up the limit.
             return Array(contacts.lazy.compactMap(ContactCard.init).prefix(limit))
         }
 

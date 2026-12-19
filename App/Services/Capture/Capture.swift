@@ -371,7 +371,7 @@ final class CaptureService: NSObject, Service {
                 )
 
                 guard let imageData = format.encode(image) else {
-                    throw ToolFailure("Failed to create \(format == .png ? "PNG" : "JPEG") data")
+                    throw ToolFailure("Failed to create \(format.rawValue.uppercased()) data")
                 }
                 return Value.data(mimeType: format.mimeType, imageData)
             }
@@ -518,7 +518,7 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
         guard let image = NSImage(data: imageData),
             let encoded = format.encode(clampedImage(image, maxDimension: maxDimension), jpegQuality: quality)
         else {
-            completion(.failure(ToolFailure("Failed to convert to \(format == .png ? "PNG" : "JPEG")")))
+            completion(.failure(ToolFailure("Failed to convert to \(format.rawValue.uppercased())")))
             return
         }
         completion(.success(.data(mimeType: format.mimeType, encoded)))

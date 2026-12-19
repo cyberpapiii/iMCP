@@ -454,11 +454,7 @@ actor ICloudAuthClient {
         do {
             let credentials = try await loadStored(generation: generation)
             hydrate(from: credentials)
-            if let stored = credentials.storedAccount(asOf: now()) {
-                account = stored
-            } else {
-                account = try await validateAccount(generation: generation)
-            }
+            account = try await restoredAccount(from: credentials, generation: generation)
         } catch ICloudAuthError.noStoredSession {
             return .nothingStored
         } catch ICloudAuthError.credentialsUnreadable {
@@ -564,11 +560,7 @@ actor ICloudAuthClient {
             // the setup service to validate the page's session answered 421
             // on every live run, seconds after Find My had answered the page
             // itself, so validation is not what decides here: Find My is.
-            if let stored = credentials.storedAccount(asOf: now()) {
-                account = stored
-            } else {
-                account = try await validateAccount(generation: generation)
-            }
+            account = try await restoredAccount(from: credentials, generation: generation)
             (own, candidates) = pageCandidates(from: authorized, before: before)
         } catch ICloudAuthError.automaticReauthenticationRecentlyAttempted {
             return .passwordAttemptSpent
@@ -812,14 +804,18 @@ actor ICloudAuthClient {
         }
     }
 
-    /// Ends a sign-in that will not finish: its half-built jar goes, and
-    /// `record`, the session it would have replaced, comes back.
-    private func abandonSignIn(restoring record: ICloudCredentials?) {
-        transport.clearCookies()
+    private func clearPendingSignIn() {
         signInAccountName = nil
         pendingPassword = nil
         pendingDelivery = nil
         pendingAuthenticationGeneration = nil
+    }
+
+    /// Ends a sign-in that will not finish: its half-built jar goes, and
+    /// `record`, the session it would have replaced, comes back.
+    private func abandonSignIn(restoring record: ICloudCredentials?) {
+        transport.clearCookies()
+        clearPendingSignIn()
         if let record { hydrate(from: record) }
     }
 
@@ -1074,10 +1070,7 @@ actor ICloudAuthClient {
         transport.clearCookies()
         state = ICloudAuthState()
         loaded = nil
-        signInAccountName = nil
-        pendingPassword = nil
-        pendingDelivery = nil
-        pendingAuthenticationGeneration = nil
+        clearPendingSignIn()
     }
 
     @discardableResult
@@ -1332,6 +1325,11 @@ actor ICloudAuthClient {
         /// Behind a repair gate, `accountLogin` still describes the account's
         /// endpoints; `validate`'s body is not trusted for them.
         var keepsEndpointsWhileGated: Bool { self == .accountLogin }
+    }
+
+    private func restoredAccount(from credentials: ICloudCredentials, generation: UInt) async throws -> ICloudAccount {
+        if let stored = credentials.storedAccount(asOf: now()) { return stored }
+        return try await validateAccount(generation: generation)
     }
 
     /// Checks the saved browser session without resubmitting the password.
