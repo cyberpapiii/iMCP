@@ -28,3 +28,10 @@ asserts the content and counts all failures so those do not appear as speedups.
 The optional path is still materially slower. Revisit SDK registry dispatch
 or an upstream fast path before expanding task coverage. Preserve the
 per-request authorization check and dynamic service changes.
+
+## CI compatibility
+
+The Swift SDK and swift-log manifests require Swift tools 6.2.3. The previous
+Xcode 26.2 runner rejected package resolution in both Debug and Release on PR
+7, even though the newer local Xcode built both configurations. Run both
+pinned jobs when changing these dependencies.
