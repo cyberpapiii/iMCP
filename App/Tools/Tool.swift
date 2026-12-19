@@ -83,6 +83,13 @@ public struct Tool: Sendable {
         self.implementation = implementation
     }
 
+    private(set) var output: Value?
+    func reporting(_ schema: Value) -> Tool {
+        var copy = self
+        copy.output = schema
+        return copy
+    }
+
     private let accepted: Set<String>
     private let arguments: [any ToolArgumentDeclaration]
     private var activation: (@Sendable () async throws -> Void)?

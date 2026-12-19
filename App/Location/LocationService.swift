@@ -144,6 +144,13 @@ final class LocationService: Service {
     ) { present in
         try present.map { try ArgumentValue.wholeNumber($0, "intervalMinutes").bounded(to: 0 ... 10_080) } ?? 0
     }
+    private static let compact = ToolArgument.bool("compact", description: "Only Unix time (t), latitude (lat) and longitude (lon). Filter to one device for a single track.", default: false)
+    private static let offset = ToolArgument<Int>("offset", .integer(description: "Pass 0 for paging, then nextOffset. Keep date bounds and filters fixed. New records can shift offsets.", minimum: 0, maximum: 10000)) { value in
+        guard let value else { return 0 }
+        let offset = try ArgumentValue.wholeNumber(value, "offset")
+        guard (0...10000).contains(offset) else { throw ToolInputError("Use offset 0...10000 or narrow the date range.") }
+        return offset
+    }
     private static let historyLimit = ToolArgument.limit(
         "Maximum samples to return. When the range holds more, the newest are returned and truncated is true.",
         default: ListLimit.max
@@ -303,7 +310,7 @@ final class LocationService: Service {
                 itself while it runs, because Apple exposes no location history; nothing before the \
                 first run exists. Defaults to the last \(LocationPolicy.Lookback.historyDays) days.
                 """,
-            arguments: [Self.historyPerson, Self.historyDevice, Self.window, Self.interval, Self.historyLimit],
+            arguments: [Self.historyPerson, Self.historyDevice, Self.window, Self.interval, Self.historyLimit, Self.compact, Self.offset],
             annotations: .init(
                 title: "Location History",
                 readOnlyHint: true,
@@ -318,20 +325,32 @@ final class LocationService: Service {
             // One more than asked for, so `truncated` knows whether the range
             // held more. A limit of 0 asks only that question.
             let limit = try Self.historyLimit(arguments)
+            let offset = try Self.offset(arguments)
+            let compact = try Self.compact(arguments)
             let newest = try await self.historyStore.samples(
                 person: person,
                 device: device,
                 from: range.lowerBound,
                 to: range.upperBound,
                 everySeconds: interval,
-                limit: limit + 1,
+                limit: limit + 1, offset: offset,
                 includePeople: includePeople
             )
-            return HistoryReport(
-                samples: newest.suffix(limit).map(HistorySample.init),
-                truncated: newest.count > limit
-            )
-        }
+            let more = newest.count > limit
+            let next = more && limit > 0 && offset + limit <= 10000 && presentArgument(arguments, "offset") != nil ? offset + limit : nil
+            let rows = newest.suffix(limit)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            if compact {
+                let points = rows.map { ["t": $0.timestamp.timeIntervalSince1970, "lat": roundedDegrees($0.latitude), "lon": roundedDegrees($0.longitude)] }
+                return ToolResult.json(try encoder.encode(HistoryReport(samples: points, nextOffset: next, truncated: more)))
+            }
+            return ToolResult.json(try encoder.encode(HistoryReport(samples: rows.map(HistorySample.init), nextOffset: next, truncated: more)))
+        }.reporting([
+            "type": "object", "required": ["samples", "truncated"],
+            "properties": ["samples": ["type": "array", "items": ["type": "object"]],
+                "truncated": ["type": "boolean"], "nextOffset": ["type": "integer"]]
+        ])
 
         Tool(
             name: "location_visits",

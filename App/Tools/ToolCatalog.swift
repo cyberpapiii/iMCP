@@ -54,8 +54,12 @@ struct ToolCatalog: Sendable {
 
     func contains(_ name: String) -> Bool { byName[name] != nil }
 
-    func tools(enabled enabledServiceIDs: Set<String>) -> [MCP.Tool] {
-        definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map(\.mcpTool)
+    func tools(enabled enabledServiceIDs: Set<String>, modern: Bool = false) -> [MCP.Tool] {
+        definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map { definition in
+            var listed = definition.mcpTool
+            if modern { listed.outputSchema = definition.localTool.output }
+            return listed
+        }
     }
 
     /// Unknown names and known-but-disabled services must not share a string.
@@ -69,7 +73,7 @@ struct ToolCatalog: Sendable {
         return definition
     }
 
-    static func callResult(for result: ToolResult) -> CallTool.Result {
+    static func callResult(for result: ToolResult, structured: Bool = false) -> CallTool.Result {
         switch result {
         case .binary(let mimeType, let data) where mimeType.hasPrefix("audio/"):
             return CallTool.Result(
@@ -82,6 +86,12 @@ struct ToolCatalog: Sendable {
                 isError: false
             )
         case .json(let data):
+            if structured {
+                guard let value = try? JSONDecoder().decode(Value.self, from: data), case .object = value else {
+                    return CallTool.Result(content: [.text("Invalid structured result")], isError: true)
+                }
+                return CallTool.Result(structuredContent: value)
+            }
             let encoded = jsonText(from: data)
             return CallTool.Result(
                 content: [.text(encoded.text)],

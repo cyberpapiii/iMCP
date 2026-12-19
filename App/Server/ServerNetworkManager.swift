@@ -40,14 +40,14 @@ actor ServerNetworkManager {
     private(set) var enabledServiceIDs: Set<String> = []
     private var budget = ExecutionBudget()
 
-    private func execute(_ definition: ToolDefinition, arguments: [String: Value], id: UUID) async throws -> CallTool.Result {
+    private func execute(_ definition: ToolDefinition, arguments: [String: Value], modern: Bool, id: UUID) async throws -> CallTool.Result {
         try Task.checkCancellation()
         guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID) else {
             throw ToolFailure("Tool is no longer available.")
         }
         try budget.begin(id, definition.kind)
         defer { budget.end(id, definition.kind) }
-        return ToolCatalog.callResult(for: try await definition.localTool(arguments))
+        return ToolCatalog.callResult(for: try await definition.localTool(arguments), structured: modern && definition.localTool.output != nil)
     }
 
     private var catalog: ToolCatalog?
@@ -448,7 +448,7 @@ actor ServerNetworkManager {
             return ListResources.Result(resources: [])
         }
 
-        await server.setHandler(for: ListTools.self) { [weak self] _, _ in
+        await server.setHandler(for: ListTools.self) { [weak self] _, context in
             guard let self else {
                 return ListTools.Result(tools: [])
             }
@@ -467,14 +467,14 @@ actor ServerNetworkManager {
             case .disabled:
                 tools = []
             case .enabled(let catalog, let services):
-                tools = catalog.tools(enabled: services)
+                tools = catalog.tools(enabled: services, modern: context.isStateless)
             }
 
             Logger.server.debug("Returning \(tools.count) available tools for \(connectionID)")
             return ListTools.Result(tools: tools)
         }
 
-        await server.setHandler(for: CallTool.self) { [weak self] params, _ in
+        await server.setHandler(for: CallTool.self) { [weak self] params, context in
             guard let self else {
                 return CallTool.Result(
                     content: [.text("Server unavailable")],
@@ -509,7 +509,7 @@ actor ServerNetworkManager {
                 case .enabled(let catalog, let services):
                     guard catalog.contains(params.name) else { throw MCPError.invalidParams("Unknown tool") }
                     let definition = try catalog.callable(named: params.name, enabled: services)
-                    let result = try await self.execute(definition, arguments: params.arguments ?? [:], id: connectionID)
+                    let result = try await self.execute(definition, arguments: params.arguments ?? [:], modern: context.isStateless, id: connectionID)
                     Logger.server.debug("Tool \(params.name) executed successfully for \(connectionID)")
                     return result
                 }

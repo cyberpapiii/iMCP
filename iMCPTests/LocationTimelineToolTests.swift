@@ -65,6 +65,26 @@ final class LocationTimelineToolTests: XCTestCase {
         now.addingTimeInterval(-minutesAgo * 60).formatted(.iso8601)
     }
 
+    func testCompactPages() async throws {
+        _ = try await store.record((1...100).map { sample(minutesAgo: Double($0)) })
+        let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })
+        let full = try await tool([:])
+        let compact = try await tool(["compact": .bool(true)])
+        guard case .json(let a) = full, case .json(let b) = compact else { return XCTFail() }
+        print("BENCH history bytes=\(a.count) compact=\(b.count)")
+        XCTAssertLessThan(b.count * 10, a.count * 7)
+        XCTAssertNotNil(tool.output)
+        XCTAssertNotNil(ToolCatalog.callResult(for: compact, structured: true).structuredContent)
+        let first = try object(try await tool(["offset": .int(0), "limit": .int(60)]))
+        let offset = try XCTUnwrap(first["nextOffset"] as? Int)
+        XCTAssertEqual(offset, 60)
+        let last = try object(try await tool(["offset": .int(offset), "limit": .int(60)]))
+        XCTAssertNil(last["nextOffset"])
+        let rows = try XCTUnwrap(last["samples"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 40)
+        XCTAssertEqual(rows.last?["time"] as? String, now.addingTimeInterval(-61 * 60).localISO8601)
+    }
+
     func testHistoryKeepsTheNewestSamplesAndSaysWhenItDroppedSome() async throws {
         _ = try await store.record([30.0, 20, 10].map { sample(minutesAgo: $0) })
         let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })

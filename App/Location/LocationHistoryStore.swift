@@ -310,6 +310,7 @@ actor LocationHistoryStore {
         to end: Date,
         everySeconds interval: Int? = nil,
         limit: Int = 1000,
+        offset: Int = 0,
         includePeople: Bool = false
     ) throws -> [LocationSample] {
         let db = try connection()
@@ -351,7 +352,7 @@ actor LocationHistoryStore {
             SELECT \(Self.sampleColumnList)
             FROM samples
             WHERE \(conditions.joined(separator: " AND "))
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, rowid DESC
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -369,7 +370,12 @@ actor LocationHistoryStore {
         // the latest; the result goes back out in time order. Downsampling
         // keeps the newest sample in each bucket per device.
         var lastBucket: [String: Int] = [:]
-        while sqlite3_step(statement) == SQLITE_ROW {
+        var skip = offset
+        while true {
+            try Task.checkCancellation()
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { break }
+            guard status == SQLITE_ROW else { throw Self.unavailable(db) }
             let sample = Self.sample(from: statement)
             if let webPerson, LocationSubjectKey.person(of: sample) != webPerson { continue }
             if let interval, interval > 0 {
@@ -379,6 +385,7 @@ actor LocationHistoryStore {
                 if lastBucket[identity] == bucket { continue }
                 lastBucket[identity] = bucket
             }
+            if skip > 0 { skip -= 1; continue }
             rows.append(sample)
             if rows.count >= limit { break }
         }
