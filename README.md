@@ -325,6 +325,33 @@ For this project, we created what became
 for Model Context Protocol servers and clients.
 The app uses this package to handle proxied requests from MCP clients.
 
+### Protocol and load behavior
+
+The app supports handshake clients and 2026-07-28 requests carrying protocol
+metadata. Approval belongs to the authenticated local connection. The protocol
+revision or a client name never grants access. Discovery is private for 60
+seconds and tool lists for 5 seconds. Clients can subscribe to tool-list
+changes. Calls always check current service enablement.
+
+Unknown argument keys return a tool error. Existing date and contact aliases
+remain accepted. The optional `_meta["imcp.app/error"]` field distinguishes
+invalid input, busy, cancelled and execution failures. A busy reply means
+execution did not start. Never replay a write after a timeout or disconnect.
+There are at most eight simultaneous calls per connection, with tighter
+limits on expensive services. Excessive buffering closes the affected session.
+
+With Shortcuts enabled at connection time, `shortcuts_run` advertises optional
+task execution. The 2025-11-25 client requests it with `task`. A 2026-07-28
+client declares the tasks extension. Other callers get inline results.
+Progress follows a supplied token where the protocol supports it. Keep the
+same connection to poll or cancel. Two active tasks are allowed per connection
+and the maximum TTL is six minutes. A disconnect or disabling Shortcuts
+requests cancellation. External actions may already have occurred. Text output
+is marked when truncated to 1 MiB. If Shortcuts is enabled later, existing
+clients can use inline calls without reconnecting.
+
+Photo searches accept `includePlaceNames: false` to skip reverse geocoding.
+
 ### Building from source
 
 CI builds and tests with Xcode 26 on macOS 26 for every pull request.
@@ -348,6 +375,11 @@ Scripts/lint.sh
 installed app alone. A plain `xcodebuild` build compiles everything again into
 Xcode's default DerivedData and registers one more `iMCP.app` with Launch
 Services.
+
+When agents are connected, use `Scripts/test.sh --isolated`. This builds
+a separate inert, ad-hoc host under `.build/Fixtures`. Add
+`--only iMCPTests/AgentWorkloadTests` for synthetic loopback benchmarks.
+It leaves the installed app, CLI sessions and watchdog running.
 
 `Scripts/test.sh` runs both test suites, the same way CI does. It pauses the
 installed app's always-on watchdog and `imcp-server` processes, stops
@@ -565,6 +597,12 @@ recorded as carefully as what was:
 - `location_history`: the raw recorded positions for a date range, as
   `{samples, truncated}`. When the range holds more than `limit` samples
   (500 at most), the newest are returned and `truncated` is true.
+  For paging, send `offset: 0` then pass back `nextOffset` with fixed bounds,
+  filters and a positive limit. Offsets count from newest after thinning.
+  Concurrent inserts may shift pages. Narrow the date range past offset 10,000.
+  Use `compact: true` for points with Unix seconds (`t`), `lat` and `lon` only.
+  Select one device if track identity matters. Modern clients receive this
+  tool's object in `structuredContent`. Handshake clients get JSON text.
 - `location_ring`: play a sound on one of your own devices. A second request
   for the same device within 30 seconds is refused.
 
@@ -582,7 +620,7 @@ manual attention instead of repeatedly trying the password in the background.
 
 ### JSON-LD for tool results
 
-iMCP tools return their results as
+Many iMCP tools return their results as
 [JSON-LD][json-ld] documents.
 For example,
 the `contacts_search` tool uses the [Contacts framework][contacts-framework],
