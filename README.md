@@ -105,28 +105,21 @@ listed under [Activate services](#activate-services).
       <img src="Assets/weather.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Weather</strong></td>
-    <td>Current conditions plus hourly, daily, and minute-by-minute forecasts for any location. Release builds only; a Debug build from source has no Weather service.</td>
+    <td>Current conditions plus hourly, daily, and minute-by-minute forecasts for any location. Requires a release built with WeatherKit enabled.</td>
   </tr>
 </table>
 
 ## Getting started
 
-> [!NOTE]
-> The download link and Homebrew cask below install the **upstream**
-> `mattt/iMCP` build. Pairing, permissions, and local-signing features
-> documented later exist only in this fork; build from source to get them.
-> See [Building from source](#building-from-source).
-
 ### Download and open the app
 
-First, [download the iMCP app](https://iMCP.app/download).
-
-Or, if you have [Homebrew](https://brew.sh) installed,
-you can run the following command:
-
-```console
-brew install --cask mattt/tap/iMCP
-```
+[Download this fork’s signed iMCP app](https://github.com/cyberpapiii/iMCP/releases/latest/download/iMCP.zip).
+Unzip it and move iMCP to Applications. The upstream Homebrew cask installs
+a different build. The public build uses `com.cyberpapiii.iMCP` for
+WeatherKit and Developer ID distribution. Local Debug installs retain
+`co.dododo.iMCP` and omit WeatherKit. The two builds share the Keychain
+group and application data but have separate preferences and macOS grants.
+Run one at a time and use its bundled CLI.
 
 <img align="right" width="344" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of iMCP on first launch" />
 
@@ -254,6 +247,18 @@ connection.
 
 ## Pairing
 
+Choose access when approving a connection or issuing a code. **Local reads**
+is the default for new clients and includes sensitive data such as messages
+and location history. Choose **Selected** to grant specific tools, or **All
+enabled tools** to include future tools. Existing pairings keep their prior
+access. Global service switches and macOS permissions still apply.
+
+Settings → Clients lets you change access or remove a pairing. Reconnect
+after editing. Clients sharing one signing key (including agents behind a
+single Plug connection) share its grant. Use distinct keys for isolation.
+With Plug discovery enabled, use `plug__search_tools` to load a small set
+of matching tools. The gateway can only discover tools granted to its key.
+
 Pairing is optional. Turn it on for a client you trust and it reconnects
 without an approval prompt every time.
 
@@ -341,7 +346,8 @@ There are at most eight simultaneous calls per connection, with tighter
 limits on expensive services. Excessive buffering closes the affected session.
 
 With Shortcuts enabled at connection time, `shortcuts_run` advertises optional
-task execution. The 2025-11-25 client requests it with `task`. A 2026-07-28
+task execution on eligible sessions. For 2025-11-25, include `capabilities.tasks: {}`
+at initialization and request execution with `task`. A 2026-07-28
 client declares the tasks extension. Other callers get inline results.
 Progress follows a supplied token where the protocol supports it. Keep the
 same connection to poll or cancel. Two active tasks are allowed per connection
@@ -602,7 +608,8 @@ recorded as carefully as what was:
   Concurrent inserts may shift pages. Narrow the date range past offset 10,000.
   Use `compact: true` for points with Unix seconds (`t`), `lat` and `lon` only.
   Select one device if track identity matters. Modern clients receive this
-  tool's object in `structuredContent`. Handshake clients get JSON text.
+  tool's object in `structuredContent` with a matching JSON text fallback for
+  older gateways. Handshake clients get JSON text.
 - `location_ring`: play a sound on one of your own devices. A second request
   for the same device within 30 seconds is refused.
 

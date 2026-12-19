@@ -52,8 +52,8 @@ watchdog to work around it; `Scripts/test.sh` pauses and resumes it.
 The isolated benchmark covers synthetic authenticated sockets, the SDK,
 catalog and tool dispatch. Never infer hardware, stdio or production throughput
 from these numbers. Tool listings are cached by protocol and task availability
-and invalidated on service changes. If per-client visibility ships, include
-the authorization policy in that cache key. Task support is connection-local.
+and invalidated on service changes. Filter the shared listing per signing key
+after every lookup. Never cache filtered results across clients. Task support is connection-local.
 Keep routine tools inline and test cancellation before opting in a new service.
 
 The full-stack benchmark measures `/Applications/iMCP.app`, not an Xcode build
@@ -222,6 +222,10 @@ packages to chase those editor-only warnings.
   paired-client storage, and the Connect a Client window. `PairedClientStore`
   is the only writer; `pair` returns once the client is saved, and
   reports each pairing on `pairingOutcomes` after the list is reloaded.
+  `ClientAccess` gates discovery, direct calls and task execution by signing
+  key. Existing pairings without a policy retain all enabled tools. New
+  grants default to reviewed local reads. Recheck after activation and
+  close affected connections after a persisted policy edit or removal.
   `PairedClientStorage` reads and writes the list through a
   `KeychainItemQueue`, so a Keychain prompt never stalls the menu or a
   connection's auth; a write reads the definitive list first and fails,

@@ -118,12 +118,17 @@ public struct Tool: Sendable {
     }
 
     public func callAsFunction(_ input: [String: Value]) async throws -> ToolResult {
+        try await invoke(input, recheck: {})
+    }
+
+    func invoke(_ input: [String: Value], recheck: @Sendable () async throws -> Void) async throws -> ToolResult {
         if let extra = input.keys.first(where: { !accepted.contains($0) }) {
             throw ToolInputError("Unknown argument: \(extra.prefix(80))")
         }
         if let activation {
             for argument in arguments { try argument.validate(input) }
             try await activation()
+            try await recheck()
         }
         try Task.checkCancellation()
         return try await implementation(input)

@@ -61,10 +61,41 @@ actor NWConnectionTransport: Transport {
         self.messageContinuation = continuation
     }
 
+    // When Shortcuts is available the first frame determines which SDK
+    // handlers to register. The original frame stays in the bounded stream.
+    private var preconnected = false
+    private var negotiation: AsyncStream<Bool>.Continuation?
+
+    func prepareTasks() async throws -> Bool {
+        let (stream, signal) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        negotiation = signal
+        try await connect()
+        preconnected = true
+        for await requested in stream { return requested }
+        throw CancellationError()
+    }
+
+    static func wantsTasks(_ frame: Data) -> Bool {
+        guard let message = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
+            message["method"] as? String == "initialize",
+            let params = message["params"] as? [String: Any]
+        else {
+            // Stateless clients can change their capabilities on every call.
+            return true
+        }
+        let caps = params["capabilities"] as? [String: Any]
+        let extensions = caps?["extensions"] as? [String: Any]
+        return caps?["tasks"] is [String: Any] || extensions?["io.modelcontextprotocol/tasks"] is [String: Any]
+    }
+
     /// Callable once per transport instance; there is deliberately no
     /// reconnection path. State changes after readiness show up in the receive
     /// loop, not here.
     func connect() async throws {
+        if preconnected, state == .connected {
+            preconnected = false
+            return
+        }
         guard state == .idle else {
             throw MCPError.internalError("Transport already connected")
         }
@@ -98,6 +129,8 @@ actor NWConnectionTransport: Transport {
     func disconnect() async {
         guard state != .stopped else { return }
         state = .stopped
+        negotiation?.finish()
+        negotiation = nil
 
         receiveTask?.cancel()
         receiveTask = nil
@@ -170,6 +203,11 @@ actor NWConnectionTransport: Transport {
                         authChallenge = nil
                     }
                 case .message(let message):
+                    if let signal = negotiation {
+                        negotiation = nil
+                        signal.yield(Self.wantsTasks(message))
+                        signal.finish()
+                    }
                     guard case .enqueued = messageContinuation.yield(message) else {
                         Logger.server.error("Request queue exhausted. Closing connection.")
                         messageContinuation.finish(throwing: POSIXError(.ENOBUFS))

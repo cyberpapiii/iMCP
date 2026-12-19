@@ -24,6 +24,7 @@ final class PairingCodeIssuer {
     private struct ActiveCode {
         let code: String
         let expiresAt: Date
+        let access: ClientAccess
         var failedAttempts = 0
     }
 
@@ -34,15 +35,19 @@ final class PairingCodeIssuer {
 
     nonisolated init() {}
 
-    func issue(at date: Date = Date()) -> (code: String, expiresAt: Date) {
+    func issue(access: ClientAccess = .all, at date: Date = Date()) -> (code: String, expiresAt: Date) {
         let code = Self.generateCode()
         let expiresAt = date.addingTimeInterval(Self.codeLifetime)
-        activeCode = ActiveCode(code: code, expiresAt: expiresAt)
+        activeCode = ActiveCode(code: code, expiresAt: expiresAt, access: access)
         return (code, expiresAt)
     }
 
     func validate(_ submittedCode: String, at date: Date = Date()) -> Bool {
-        guard var current = activeCode, date <= current.expiresAt else { return false }
+        redeem(submittedCode, at: date) != nil
+    }
+
+    func redeem(_ submittedCode: String, at date: Date = Date()) -> ClientAccess? {
+        guard var current = activeCode, date <= current.expiresAt else { return nil }
         guard PairingCode.normalize(submittedCode) == current.code else {
             current.failedAttempts += 1
             if current.failedAttempts < Self.maxFailedAttempts {
@@ -51,11 +56,11 @@ final class PairingCodeIssuer {
                 activeCode = nil
                 events.send(.exhausted(code: current.code))
             }
-            return false
+            return nil
         }
         activeCode = nil
         events.send(.redeemed(code: current.code))
-        return true
+        return current.access
     }
 
     private static func generateCode() -> String {

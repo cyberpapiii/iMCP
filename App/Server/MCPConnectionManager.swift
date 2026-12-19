@@ -10,7 +10,7 @@ struct ConnectionHooks: Sendable {
     /// One admission decision per authenticated transport, including stateless requests.
     let admit: @Sendable (String) async -> Bool
     /// Register handlers before the first frame can arrive.
-    let serve: @Sendable (MCP.Server) async -> Void
+    let serve: @Sendable (MCP.Server, Bool) async -> Void
     /// The connection closed, from either end. Called once.
     let closed: @Sendable () async -> Void
 }
@@ -20,7 +20,8 @@ actor MCPConnectionManager {
     private let connectionID: UUID
     private let server: MCP.Server
     private let transport: NWConnectionTransport
-    private let tasks: TaskManager?
+    private let offersTasks: Bool
+    private var tasks: TaskManager?
     private static func makeTasks() -> TaskManager {
         TaskManager(
             configuration: .init(
@@ -35,7 +36,7 @@ actor MCPConnectionManager {
     private let hooks: ConnectionHooks
 
     init(connectionID: UUID, connection: NWConnection, hooks: ConnectionHooks, supportsTasks: Bool) {
-        tasks = supportsTasks ? Self.makeTasks() : nil
+        offersTasks = supportsTasks
         self.connectionID = connectionID
         self.hooks = hooks
         let transport = NWConnectionTransport(
@@ -71,8 +72,12 @@ actor MCPConnectionManager {
     }
 
     func start() async throws {
-        if let tasks { await server.serveTasks(with: tasks) }
-        await hooks.serve(server)
+        if offersTasks, try await transport.prepareTasks() {
+            let manager = Self.makeTasks()
+            tasks = manager
+            await server.serveTasks(with: manager)
+        }
+        await hooks.serve(server, tasks != nil)
         try await server.start(transport: transport)
     }
 

@@ -8,7 +8,7 @@ import SwiftUI
 /// used to ship; MCP clients all take the same command.
 @MainActor
 final class ConnectClientWindowController: NSWindowController, NSWindowDelegate {
-    typealias IssuePairingCode = @MainActor () -> (code: String, expiresAt: Date)
+    typealias IssuePairingCode = @MainActor (ClientAccess) -> (code: String, expiresAt: Date)
 
     private let visibility = ConnectClientWindowVisibility()
 
@@ -147,6 +147,7 @@ struct ConnectClientView: View {
     let pairedClients: PairedClientStore
     @ObservedObject var visibility: ConnectClientWindowVisibility
     @State private var client: ConnectClientSnippets.Client = .json
+    @State private var access: ClientAccess = .readOnly
     @State private var pairingCode = PairingCodeDisplay.none
     @State private var copied: Copied?
     @State private var presses = 0
@@ -213,7 +214,10 @@ struct ConnectClientView: View {
             if visibility.isOpen { pairingCode = pairingCode.pairing(outcome) }
         }
         .onChange(of: visibility.isOpen) { _, isOpen in
-            if !isOpen { pairingCode = pairingCode.closing() }
+            if !isOpen {
+                pairingCode = pairingCode.closing()
+                access = .readOnly
+            }
         }
     }
 
@@ -223,6 +227,7 @@ struct ConnectClientView: View {
     private var pairing: some View {
         switch pairingCode {
         case .none:
+            ClientAccessPicker(access: $access, options: pairedClients.choices())
             Button("Generate Pairing Code", action: generate)
                 .transition(.opacity)
         case .live(let code, let expiresAt):
@@ -236,6 +241,7 @@ struct ConnectClientView: View {
             .fixedSize(horizontal: false, vertical: true)
             .transition(.opacity)
         case .ended(let ending):
+            ClientAccessPicker(access: $access, options: pairedClients.choices())
             well {
                 Label {
                     Text(ending.text)
@@ -264,7 +270,7 @@ struct ConnectClientView: View {
     }
 
     private func generate() {
-        let issued = issuePairingCode()
+        let issued = issuePairingCode(access)
         pairingCode = .live(code: issued.code, expiresAt: issued.expiresAt)
     }
 

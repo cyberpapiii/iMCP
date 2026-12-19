@@ -74,7 +74,14 @@ final class LocationTimelineToolTests: XCTestCase {
         print("BENCH history bytes=\(a.count) compact=\(b.count)")
         XCTAssertLessThan(b.count * 10, a.count * 7)
         XCTAssertNotNil(tool.output)
-        XCTAssertNotNil(ToolCatalog.callResult(for: compact, structured: true).structuredContent)
+        for result in [full, compact] {
+            let legacy = ToolCatalog.callResult(for: result)
+            let modern = ToolCatalog.callResult(for: result, structured: true)
+            XCTAssertNotNil(modern.structuredContent)
+            XCTAssertNil(legacy.structuredContent)
+            XCTAssertEqual(modern.content, legacy.content)
+            XCTAssertEqual(modern.content.count, 1)
+        }
         let first = try object(try await tool(["offset": .int(0), "limit": .int(60)]))
         let offset = try XCTUnwrap(first["nextOffset"] as? Int)
         XCTAssertEqual(offset, 60)

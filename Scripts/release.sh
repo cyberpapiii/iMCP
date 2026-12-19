@@ -263,21 +263,26 @@ build_zip() {
 
 build_check() {
   echo "Checking release build (scheme: ${SCHEME}, configuration: ${CONFIGURATION})"
-  xcodebuild -quiet -scheme "${SCHEME}" -configuration "${CONFIGURATION}" -destination "${DESTINATION}" build
+  xcodebuild -quiet -allowProvisioningUpdates -scheme "${SCHEME}" -configuration "${CONFIGURATION}" -destination "${DESTINATION}" build
   resolve_built_app
   verify_app_signing
 }
 
 archive_app() {
   ensure_dist_dir
+  # Xcode 27 drops Yams' transitive C module from the CLI search path during archive.
+  local packages="$PWD/.build/ReleasePackages"
   echo "Archiving app to ${ARCHIVE_PATH}"
-  xcodebuild -quiet -scheme "${SCHEME}" -configuration "${CONFIGURATION}" -destination "generic/platform=macOS" archive -archivePath "${ARCHIVE_PATH}"
+  xcodebuild -quiet -allowProvisioningUpdates -scheme "${SCHEME}" -configuration "${CONFIGURATION}" -destination "generic/platform=macOS" -clonedSourcePackagesDirPath "$packages" \
+    "SWIFT_INCLUDE_PATHS=\$(inherited) \"$packages/checkouts/Yams/Sources/CYaml/include\"" archive -archivePath "${ARCHIVE_PATH}"
 }
 
 write_export_options() {
   ensure_dist_dir
   local tmp_file
   tmp_file="$(mktemp)"
+  local signing_style=automatic
+  if [[ -n "${PROVISIONING_PROFILE_UUID}" || -n "${PROVISIONING_PROFILE_NAME}" ]]; then signing_style=manual; fi
   cat > "${tmp_file}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -286,7 +291,7 @@ write_export_options() {
   <key>method</key>
   <string>developer-id</string>
   <key>signingStyle</key>
-  <string>manual</string>
+  <string>${signing_style}</string>
   <key>signingCertificate</key>
   <string>${SIGNING_CERTIFICATE}</string>
 EOF
@@ -325,7 +330,7 @@ EOF
 export_app() {
   write_export_options
   echo "Exporting Developer ID app to ${EXPORT_DIR}"
-  xcodebuild -quiet -exportArchive -archivePath "${ARCHIVE_PATH}" -exportPath "${EXPORT_DIR}" -exportOptionsPlist "${EXPORT_OPTIONS_PLIST}"
+  xcodebuild -quiet -allowProvisioningUpdates -exportArchive -archivePath "${ARCHIVE_PATH}" -exportPath "${EXPORT_DIR}" -exportOptionsPlist "${EXPORT_OPTIONS_PLIST}"
   if ! resolve_exported_app; then
     echo "error: export produced no app in ${EXPORT_DIR}" >&2
     exit 1
@@ -481,6 +486,8 @@ publish() {
   export_app
   notarize
   staple
+  validate_staple
+  spctl --assess --type execute "$APP_BUNDLE"
   package_release
   tag_current_commit
   CONFIRM_PUSH_TAGS=1 push_tags

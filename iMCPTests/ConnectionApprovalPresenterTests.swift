@@ -67,7 +67,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         window.approve(pair: false)
 
         let answer = await a.value
-        XCTAssertEqual(answer, .approved(pair: false))
+        XCTAssertEqual(answer, .approved(pair: false, access: .readOnly))
         XCTAssertFalse(window.isOpen)
     }
 
@@ -96,7 +96,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
         window.approve(pair: false)
         let answerA = await a.value
-        XCTAssertEqual(answerA, .approved(pair: false))
+        XCTAssertEqual(answerA, .approved(pair: false, access: .readOnly))
     }
 
     /// Answering the request on show brings up the next one, which is then
@@ -109,13 +109,13 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
         window.approve(pair: false)
         let answerA = await a.value
-        XCTAssertEqual(answerA, .approved(pair: false))
+        XCTAssertEqual(answerA, .approved(pair: false, access: .readOnly))
         await waitUntilAsking(idB, count: "2 of 2")
         XCTAssertTrue(window.isOpen)
 
         window.approve(pair: false)
         let answerB = await b.value
-        XCTAssertEqual(answerB, .approved(pair: false))
+        XCTAssertEqual(answerB, .approved(pair: false, access: .readOnly))
         XCTAssertFalse(window.isOpen)
     }
 
@@ -156,7 +156,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         await waitForPrompt { $0?.phase == .asking && $0?.countText == nil }
         window.approve(pair: false)
         let answer = await next.value
-        XCTAssertEqual(answer, .approved(pair: false))
+        XCTAssertEqual(answer, .approved(pair: false, access: .readOnly))
     }
 
     func testARequestWithdrawnBeforeItIsAskedIsDeniedAndNeverShown() async {
@@ -174,7 +174,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
         window.approve(pair: true)
         let answer = await a.value
-        XCTAssertEqual(answer, .approved(pair: true))
+        XCTAssertEqual(answer, .approved(pair: true, access: .readOnly))
         XCTAssertTrue(window.isOpen, "The window waits to hear whether the client is paired")
         XCTAssertEqual(window.model.prompt?.phase, .answered)
 
@@ -204,7 +204,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         window.approve(pair: true)
 
         let answer = await a.value
-        XCTAssertEqual(answer, .approved(pair: false))
+        XCTAssertEqual(answer, .approved(pair: false, access: .readOnly))
         XCTAssertFalse(window.isOpen)
     }
 

@@ -93,7 +93,11 @@ struct ToolCatalog: Sendable {
                 guard let value = try? JSONDecoder().decode(Value.self, from: data), case .object = value else {
                     return CallTool.Result(content: [.text("Invalid structured result")], isError: true)
                 }
-                return CallTool.Result(structuredContent: value)
+                // A gateway can negotiate a newer revision than its downstream client.
+                return CallTool.Result(
+                    content: [.text(String(decoding: data, as: UTF8.self))],
+                    structuredContent: value
+                )
             }
             let encoded = jsonText(from: data)
             return CallTool.Result(

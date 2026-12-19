@@ -68,12 +68,13 @@ final class LoopbackClient: @unchecked Sendable {
     }
 
     @discardableResult
-    func initialize(clientName: String = "test-client") async throws -> [String: Any] {
-        try await request(
+    func initialize(clientName: String = "test-client", tasks: Bool = false) async throws -> [String: Any] {
+        let caps: [String: Any] = tasks ? ["tasks": [String: Any]()] : [:]
+        return try await request(
             "initialize",
             params: [
                 "protocolVersion": Version.latestHandshake,
-                "capabilities": [String: Any](),
+                "capabilities": caps,
                 "clientInfo": ["name": clientName, "version": "1"],
             ]
         )

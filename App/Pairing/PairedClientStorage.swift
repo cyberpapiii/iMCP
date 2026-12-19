@@ -145,6 +145,17 @@ struct PairedClientStorage: Sendable {
         }
     }
 
+    func setAccess(_ access: ClientAccess, for expected: PairedClient) async -> Bool {
+        await write { current in
+            guard let index = current.firstIndex(where: { $0.fingerprint == expected.fingerprint }),
+                current[index] == expected
+            else { return nil }
+            var next = current
+            next[index].policy = .init(revision: UUID(), access: access)
+            return next
+        }
+    }
+
     func remove(fingerprint: String) async {
         _ = await write { clients in
             let kept = clients.filter { $0.fingerprint != fingerprint }

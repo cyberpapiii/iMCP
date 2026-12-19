@@ -108,6 +108,15 @@ final class AppEnvironment {
             ),
             entries: host.entries
         )
+        pairedClients.choices = { [weak serverController] in
+            guard let serverController else { return [] }
+            let enabled = serverController.enabledServiceIDs
+            let entries = serverController.serviceSwitches.map(\.entry)
+            return (try? ToolCatalog.definitions(from: entries).map { ToolChoice($0, enabled: enabled) }) ?? []
+        }
+        pairedClients.invalidate = { [weak network = serverController.networkManager] fingerprint in
+            await network?.revoke(fingerprint)
+        }
         appStatus = AppStatusModel(
             controller: serverController,
             iCloud: iCloud,
@@ -116,7 +125,7 @@ final class AppEnvironment {
         )
         connectClient = SingleWindowPresenter(activation: host.activation) {
             ConnectClientWindowController(
-                issuePairingCode: { pairingCodes.issue() },
+                issuePairingCode: { pairingCodes.issue(access: $0) },
                 pairingCodeEvents: pairingCodes.events.eraseToAnyPublisher(),
                 pairedClients: pairedClients
             )

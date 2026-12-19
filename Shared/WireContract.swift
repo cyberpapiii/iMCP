@@ -9,7 +9,11 @@ enum WireContract {
     /// The Bonjour instance name the app registers its listener under. The
     /// Bonjour default, the device hostname, would never be recognized.
     static let bonjourInstanceName = "iMCP"
-    static let appBundleIdentifier = "co.dododo.iMCP"
+    #if DEBUG
+        static let appBundleIdentifier = "co.dododo.iMCP"
+    #else
+        static let appBundleIdentifier = "com.cyberpapiii.iMCP"
+    #endif
 
     /// The largest client-to-app JSON-RPC message, newline excluded. The app
     /// closes a connection that sends more; the CLI refuses such a message
