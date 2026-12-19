@@ -35,3 +35,8 @@ The Swift SDK and swift-log manifests require Swift tools 6.2.3. The previous
 Xcode 26.2 runner rejected package resolution in both Debug and Release on PR
 7, even though the newer local Xcode built both configurations. Run both
 pinned jobs when changing these dependencies.
+
+Xcode propagates command-line CODE_SIGN_ENTITLEMENTS into Swift package
+resource bundles. The swift-crypto bundle then looked for the CI entitlement
+file under its checkout. Override IMCP_APP_ENTITLEMENTS instead. Only the app
+target references it, with the normal Debug and Release files as defaults.

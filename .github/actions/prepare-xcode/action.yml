@@ -13,7 +13,7 @@ inputs:
     entitlements:
         description: >-
             The entitlements file this configuration signs with
-            (CODE_SIGN_ENTITLEMENTS in the project). The CI copy drops what a
+            (IMCP_APP_ENTITLEMENTS in the app target). The CI copy drops what a
             build with no provisioning profile cannot claim: the keychain
             access group, and WeatherKit, for which Xcode refuses to sign
             without a profile.
@@ -67,5 +67,6 @@ runs:
                   fi
               done
               overrides="CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="
-              overrides+=" PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS=$target"
+              # A global CODE_SIGN_ENTITLEMENTS also reaches package resource bundles.
+              overrides+=" PROVISIONING_PROFILE_SPECIFIER= IMCP_APP_ENTITLEMENTS=$target"
               echo "SIGNING_OVERRIDES=$overrides" >> "$GITHUB_ENV"
