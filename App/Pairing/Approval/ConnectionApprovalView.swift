@@ -58,6 +58,7 @@ struct ConnectionApprovalPrompt: Equatable {
 final class ConnectionApprovalPromptModel: ObservableObject {
     @Published var prompt: ConnectionApprovalPrompt?
     /// Asked afresh for every request: pairing one client says nothing about the next.
+    @Published var access: ClientAccess = .readOnly
     @Published var pairOnApprove = false
     /// Counts the times the window has opened, so each opening starts at its own size.
     @Published var opening = 0
@@ -153,12 +154,14 @@ struct ConnectionApprovalView: View {
                 .foregroundStyle(.secondary)
             }
 
-            Text("The client can use every service you have enabled.")
-                .font(DesignTokens.Typography.detail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if prompt.request.policyUnavailable {
+                Text("Saved access is unavailable. No tools can run until the client reconnects.")
+            } else {
+                ClientAccessPicker(access: $model.access, options: prompt.request.choices)
+                    .id(prompt.request.connectionID).disabled(prompt.phase != .asking)
+            }
 
-            if prompt.request.verifiedFingerprint != nil {
+            if prompt.request.verifiedFingerprint != nil && !prompt.request.policyUnavailable {
                 Toggle("Always allow this client (pair)", isOn: $model.pairOnApprove)
                     .font(DesignTokens.Typography.detail)
                     .disabled(prompt.phase != .asking)
@@ -241,6 +244,7 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
         prompt.position = settled + 1
         prompt.total = settled + 1 + waiting
         handlers = Handlers(approve: onApprove, deny: onDeny)
+        model.access = .readOnly
         model.pairOnApprove = false
         model.prompt = prompt
 

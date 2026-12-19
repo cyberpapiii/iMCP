@@ -79,13 +79,29 @@ final class PairedClientStore: ObservableObject {
         }
     }
 
+    var choices: () -> [ToolChoice] = { [] }
+    var invalidate: (@Sendable (String?) async -> Void)?
+
+    nonisolated func pairedList(within deadline: Duration) async -> [PairedClient]? {
+        await storage.all(within: deadline)
+    }
+
+    func setAccess(_ access: ClientAccess, for client: PairedClient) async -> Bool {
+        let saved = await storage.setAccess(access, for: client)
+        if saved { await invalidate?(client.fingerprint) }
+        await reload()
+        return saved
+    }
+
     func remove(fingerprint: String) async {
         await storage.remove(fingerprint: fingerprint)
+        await invalidate?(fingerprint)
         await reload()
     }
 
     func reset() async {
         await storage.reset()
+        await invalidate?(nil)
         await reload()
     }
 }

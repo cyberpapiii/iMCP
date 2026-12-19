@@ -9,6 +9,7 @@
 	<key>AssociatedBundleIdentifiers</key>
 	<array>
 		<string>co.dododo.iMCP</string>
+		<string>com.cyberpapiii.iMCP</string>
 	</array>
     <key>KeepAlive</key>
     <true/>

@@ -9,6 +9,9 @@ import OSLog
 actor ServerNetworkManager {
     private struct Connection {
         var session = ConnectionSession()
+        var fingerprint: String?
+        var access: ClientAccess = .all
+        var policyUnavailable = false
         let manager: MCPConnectionManager
         var approval: Task<ApprovalAnswer, Never>?
         var admission: Task<Bool, Never>?
@@ -41,13 +44,27 @@ actor ServerNetworkManager {
     private(set) var metrics = ToolMetrics()
     private var budget = ExecutionBudget()
 
+    func revoke(_ fingerprint: String?) async {
+        let ids = connections.compactMap { id, connection in
+            connection.fingerprint != nil && (fingerprint == nil || fingerprint == connection.fingerprint) ? id : nil
+        }
+        for id in ids { connections[id]?.access = .selected([]) }
+        for id in ids { await removeConnection(id) }
+    }
+
+    private func authorize(_ definition: ToolDefinition, id: UUID) throws {
+        guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID),
+            connections[id]?.access.permits(definition.localTool.name) == true
+        else {
+            throw ToolFailure("Tool is no longer available.")
+        }
+    }
+
     private func execute(_ definition: ToolDefinition, arguments: [String: Value], modern: Bool, id: UUID) async throws
         -> CallTool.Result
     {
         try Task.checkCancellation()
-        guard isConnectionApproved(id), isEnabledState, enabledServiceIDs.contains(definition.serviceID) else {
-            throw ToolFailure("Tool is no longer available.")
-        }
+        try authorize(definition, id: id)
         let start = ContinuousClock.now
         var bytes = 0
         var peak = budget.active
@@ -57,7 +74,7 @@ actor ServerNetworkManager {
             try budget.begin(id, definition.kind)
             peak = budget.active
             defer { budget.end(id, definition.kind) }
-            let raw = try await definition.localTool(arguments)
+            let raw = try await definition.localTool.invoke(arguments) { try await self.authorize(definition, id: id) }
             switch raw {
             case .binary(_, let data), .json(let data): bytes = data.count
             }
@@ -205,7 +222,7 @@ actor ServerNetworkManager {
         let manager = MCPConnectionManager(
             connectionID: id,
             connection: connection,
-            hooks: hooks(for: id, supportsTasks: supportsTasks),
+            hooks: hooks(for: id),
             supportsTasks: supportsTasks
         )
         var entry = Connection(manager: manager)
@@ -228,7 +245,7 @@ actor ServerNetworkManager {
         }
     }
 
-    private func hooks(for id: UUID, supportsTasks: Bool) -> ConnectionHooks {
+    private func hooks(for id: UUID) -> ConnectionHooks {
         ConnectionHooks(
             authResponse: { [weak self] challenge, response in
                 await self?.processAuthResponse(connectionID: id, challenge: challenge, response: response)
@@ -236,7 +253,7 @@ actor ServerNetworkManager {
             admit: { [weak self] clientInfo in
                 await self?.admit(id, clientInfo: clientInfo) ?? false
             },
-            serve: { [weak self] server in
+            serve: { [weak self] server, supportsTasks in
                 await self?.registerHandlers(for: server, connectionID: id, supportsTasks: supportsTasks)
             },
             closed: { [weak self] in
@@ -282,7 +299,7 @@ actor ServerNetworkManager {
     private enum ToolAccess {
         case unapproved
         case disabled
-        case enabled(ToolCatalog, Set<String>)
+        case enabled(ToolCatalog, Set<String>, ClientAccess)
     }
 
     /// Check approval and charge a rejected request in the same actor turn.
@@ -290,7 +307,7 @@ actor ServerNetworkManager {
         if isConnectionApproved(id) {
             // Reachable between switching iMCP off and the session's removal.
             guard isEnabledState else { return .disabled }
-            return .enabled(try toolCatalog(), enabledServiceIDs)
+            return .enabled(try toolCatalog(), enabledServiceIDs, connections[id]?.access ?? .selected([]))
         }
         guard var entry = connections[id] else { return .unapproved }
         let limitReached = entry.session.recordUnapprovedRequest()
@@ -336,7 +353,15 @@ actor ServerNetworkManager {
             return
         }
 
-        if await pairedClients.contains(fingerprint: fingerprint, within: pairedLookup) {
+        connections[connectionID]?.fingerprint = fingerprint
+        guard let paired = await pairedClients.pairedList(within: pairedLookup) else {
+            connections[connectionID]?.policyUnavailable = true
+            connections[connectionID]?.access = .selected([])
+            connections[connectionID]?.session.auth = .verifiedUnpaired(fingerprint: fingerprint)
+            return
+        }
+        if let client = paired.first(where: { $0.fingerprint == fingerprint }) {
+            connections[connectionID]?.access = client.access
             connections[connectionID]?.session.auth = .preAuthenticated(fingerprint: fingerprint, byCode: false)
             Logger.server.notice(
                 "\(AuthPreambleDiagnostics.verifiedPaired) connection=\(connectionID)"
@@ -344,7 +369,8 @@ actor ServerNetworkManager {
             return
         }
 
-        if let submittedCode = response.pairingCode, await pairingCodes.validate(submittedCode) {
+        if let submittedCode = response.pairingCode, let access = await pairingCodes.redeem(submittedCode) {
+            connections[connectionID]?.access = access
             // The session may have been removed during the await; this then writes nothing.
             connections[connectionID]?.session.auth = .preAuthenticated(fingerprint: fingerprint, byCode: true)
             Logger.server.notice(
@@ -402,13 +428,16 @@ actor ServerNetworkManager {
             let request = ConnectionApprovalRequest(
                 connectionID: id,
                 clientName: clientName,
-                verifiedFingerprint: verifiedFingerprint
+                verifiedFingerprint: verifiedFingerprint,
+                policyUnavailable: connections[id]?.policyUnavailable == true,
+                choices: (try? toolCatalog().definitions.map { ToolChoice($0, enabled: enabledServiceIDs) }) ?? []
             )
             let answer = await askForApproval(request)
-            guard answer != .denied else { return false }
+            guard case .approved(let pair, let access) = answer else { return false }
+            if !request.policyUnavailable { connections[id]?.access = access }
             // The person's decision stands even if the connection closed
             // while it was on its way. Only a key the preamble verified is paired.
-            pairing = answer == .approved(pair: true) ? request.verifiedFingerprint.map { ($0, .approval) } : nil
+            pairing = pair && !request.policyUnavailable ? request.verifiedFingerprint.map { ($0, .approval) } : nil
         }
 
         if let pairing {
@@ -416,7 +445,12 @@ actor ServerNetworkManager {
             // deadline it could close the session after its key was saved.
             connections[id]?.setupDeadline?.cancel()
             await pairedClients.pair(
-                PairedClient(fingerprint: pairing.fingerprint, label: clientName, addedAt: Date()),
+                PairedClient(
+                    fingerprint: pairing.fingerprint,
+                    label: clientName,
+                    addedAt: Date(),
+                    policy: .init(revision: UUID(), access: connections[id]?.access ?? .selected([]))
+                ),
                 route: pairing.route
             )
         }
@@ -515,8 +549,9 @@ actor ServerNetworkManager {
                 )
             case .disabled:
                 tools = []
-            case .enabled(let catalog, _):
-                tools = await self.list(catalog, for: Listing(modern: context.isStateless, tasks: supportsTasks))
+            case .enabled(let catalog, _, let access):
+                let enabled = await self.list(catalog, for: Listing(modern: context.isStateless, tasks: supportsTasks))
+                tools = access == .all ? enabled : enabled.filter { access.permits($0.name) }
             }
 
             Logger.server.debug("Returning \(tools.count) available tools for \(connectionID)")
@@ -557,10 +592,15 @@ actor ServerNetworkManager {
                         ],
                         isError: true
                     )
-                case .enabled(let catalog, let services):
-                    guard catalog.contains(params.name) else { throw MCPError.invalidParams("Unknown tool") }
+                case .enabled(let catalog, let services, let access):
+                    guard access.permits(params.name), catalog.contains(params.name) else {
+                        throw MCPError.invalidParams("Unknown tool")
+                    }
                     let definition = try catalog.callable(named: params.name, enabled: services)
-                    if supportsTasks && definition.localTool.supportsTasks {
+                    if params.task != nil && (!supportsTasks || !definition.localTool.supportsTasks) {
+                        throw MCPError.invalidParams("Tasks were not negotiated for this tool")
+                    }
+                    if definition.localTool.supportsTasks {
                         let modern = context.isStateless
                         return try await context.runAsTask { task in
                             try? await task.reportProgress(0, total: 1, message: "Starting")

@@ -724,6 +724,10 @@ struct AboutSettingsView: View {
 struct ClientsSettingsView: View {
     @ObservedObject var pairedClientStore: PairedClientStore
     let showConnectClient: @MainActor () -> Void
+    @State private var editing: PairedClient?
+    @State private var draft: ClientAccess = .readOnly
+    @State private var saving = false
+    @State private var saveFailed = false
     @State private var unpairRequest: UnpairRequest?
 
     var body: some View {
@@ -782,6 +786,31 @@ struct ClientsSettingsView: View {
         .formStyle(.grouped)
         .motion(.surface, value: pairedClients.map(\.fingerprint))
         .task { await pairedClientStore.reload() }
+        .sheet(item: $editing) { client in
+            VStack(alignment: .leading, spacing: 16) {
+                Text(client.label).font(.headline)
+                ClientAccessPicker(access: $draft, options: pairedClientStore.choices())
+                Text("Saving disconnects this key so the new access applies on reconnect.").font(.callout)
+                if saveFailed {
+                    Text("Access could not be saved. Reopen the client and try again.").foregroundStyle(.red)
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { editing = nil }
+                    Button("Save") {
+                        saving = true
+                        Task {
+                            if await pairedClientStore.setAccess(draft, for: client) {
+                                editing = nil
+                            } else {
+                                saveFailed = true
+                            }
+                            saving = false
+                        }
+                    }.disabled(draft == client.access || saveFailed)
+                }
+            }.padding().frame(width: 400).disabled(saving).interactiveDismissDisabled(saving)
+        }
         .alert(
             unpairRequest?.title ?? "",
             isPresented: Binding(
@@ -812,6 +841,11 @@ struct ClientsSettingsView: View {
                 .foregroundStyle(.secondary)
             }
             Spacer()
+            Button(client.access.title + "…") {
+                draft = client.access
+                saveFailed = false
+                editing = client
+            }
             Button("Unpair…") {
                 unpairRequest = .clients([client])
             }

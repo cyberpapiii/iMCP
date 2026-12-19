@@ -27,6 +27,7 @@ final class AgentWorkloadTests: XCTestCase {
     private func fixture(
         taskMode: Bool = false,
         listShortcuts: Bool = false,
+        store: PairedClientStore? = nil,
         prompt: ApprovalPromptRecorder = ApprovalPromptRecorder()
     ) async -> ServerNetworkManager {
         let entry = ServiceEntry(
@@ -48,35 +49,37 @@ final class AgentWorkloadTests: XCTestCase {
         }
         let server = ServerNetworkManager(
             listener: nil,
-            pairedClients: PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage),
+            pairedClients: store ?? PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage),
             pairingCodes: PairingCodeIssuer(),
             entries: entries,
             clock: .live,
             prompt: prompt.prompt
         )
+        store?.invalidate = { [weak server] key in await server?.revoke(key) }
         await server.setEnabled(true)
         await server.updateEnabledServices(Set(entries.map(\.id)))
         return server
     }
 
     func testLegacyWorkload() async throws {
-        try await workload(tasks: false)
-        try await workload(tasks: true)
+        try await workload(shortcuts: false, tasks: false)
+        try await workload(shortcuts: true, tasks: false)
+        try await workload(shortcuts: true, tasks: true)
     }
 
-    private func workload(tasks: Bool) async throws {
+    private func workload(shortcuts: Bool, tasks: Bool) async throws {
         for count in [1, 4, 16, 32] {
-            let server = await fixture(listShortcuts: tasks)
+            let server = await fixture(listShortcuts: shortcuts)
             var clients: [LoopbackClient] = []
             defer { clients.forEach { $0.close() } }
             for _ in 0 ..< count {
                 let client = try await LoopbackClient.connect(to: server)
                 clients.append(client)
                 try await client.authenticate(with: P256.Signing.PrivateKey())
-                try await client.initialize()
+                try await client.initialize(tasks: tasks)
                 let catalog = try await client.request("tools/list")
                 let tools = try XCTUnwrap(catalog["tools"] as? [[String: Any]])
-                XCTAssertEqual(tools.count, tasks ? 3 : 1)
+                XCTAssertEqual(tools.count, shortcuts ? 3 : 1)
                 XCTAssertEqual(
                     tools.filter { $0["execution"] != nil }.compactMap { $0["name"] as? String },
                     tasks ? ["shortcuts_run"] : []
@@ -111,7 +114,7 @@ final class AgentWorkloadTests: XCTestCase {
             let elapsed = DispatchTime.now().uptimeNanoseconds - start
             let percentiles = [50, 95, 99].map { durations[(durations.count * $0 - 1) / 100] / 1000 }
             print(
-                "BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed) tasks=\(tasks)"
+                "BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed) shortcuts=\(shortcuts) tasks=\(tasks)"
             )
             let metrics = await server.metrics
             XCTAssertEqual(metrics.calls, count * 24)
@@ -243,7 +246,7 @@ extension AgentWorkloadTests {
         defer { client.close(); other.close() }
         for peer in [client, other] {
             try await peer.authenticate(with: P256.Signing.PrivateKey())
-            try await peer.initialize()
+            try await peer.initialize(tasks: true)
         }
         let inline = try await client.request("tools/call", params: ["name": "fixture_read"])
         XCTAssertNotNil(inline["content"])
@@ -327,5 +330,133 @@ extension AgentWorkloadTests {
         }
         let result = try await client.readLine()
         XCTAssertEqual((try JSONSerialization.jsonObject(with: result) as? [String: Any])?["id"] as? Int, 88)
+    }
+}
+
+extension AgentWorkloadTests {
+    @MainActor
+    func testProfileFiltersCallsAndCachedListsAndRevokesOpenSessions() async throws {
+        let item = InMemoryKeychainItem()
+        let store = PairedClientStore(storage: item.pairedClientStorage)
+        let key = P256.Signing.PrivateKey()
+        let id = AuthPreamble.clientPublicKeyFingerprint(from: key.publicKey)
+        let legacy = PairedClient(fingerprint: id, label: "same", addedAt: Date(timeIntervalSince1970: 123))
+        await store.pair(legacy, route: .approval)
+        await store.settle()
+        let server = await fixture(taskMode: true, store: store)
+        let other = try await LoopbackClient.connect(to: server)
+        defer { other.close() }
+        try await other.authenticate(with: P256.Signing.PrivateKey())
+        try await other.initialize(clientName: "same")
+        let allowed = try await other.request("tools/list")
+        XCTAssertEqual((allowed["tools"] as? [Any])?.count, 1)
+        let first = try await LoopbackClient.connect(to: server)
+        defer { first.close() }
+        try await first.authenticate(with: key)
+        try await first.initialize(clientName: "same", tasks: true)
+        let work = try await first.request(
+            "tools/call",
+            params: ["name": "fixture_read", "task": [:], "arguments": ["limit": 99]]
+        )
+        let taskID = try XCTUnwrap((work["task"] as? [String: Any])?["taskId"] as? String)
+        let saved = await store.setAccess(.readOnly, for: legacy)
+        XCTAssertTrue(saved)
+        try await first.waitForClose()
+        let stale = await store.setAccess(.all, for: legacy)
+        XCTAssertFalse(stale)
+        let restricted = try await LoopbackClient.connect(to: server)
+        defer { restricted.close() }
+        try await restricted.authenticate(with: key)
+        try await restricted.initialize(clientName: "other")
+        let hidden = try await restricted.request("tools/list")
+        XCTAssertEqual((hidden["tools"] as? [Any])?.count, 0)
+        for name in ["fixture_read", "unknown"] {
+            do {
+                try await restricted.request("tools/call", params: ["name": name]); XCTFail("Hidden tool callable")
+            } catch let error as LoopbackClient.ReplyError { XCTAssertTrue(error.message.contains("Unknown tool")) }
+        }
+        do {
+            try await restricted.request("tasks/get", params: ["taskId": taskID]); XCTFail("Old task leaked")
+        } catch is LoopbackClient.ReplyError {}
+        let stillAllowed = try await other.request("tools/list")
+        XCTAssertEqual((stillAllowed["tools"] as? [Any])?.count, 1)
+        let current = try XCTUnwrap(store.clients?.first)
+        item.failSave = true
+        let failed = await store.setAccess(.all, for: current)
+        XCTAssertFalse(failed)
+        item.failSave = false
+        let reopened = await store.setAccess(.selected(["fixture_read"]), for: current)
+        XCTAssertTrue(reopened)
+        try await restricted.waitForClose()
+        let selected = try await LoopbackClient.connect(to: server)
+        defer { selected.close() }
+        try await selected.authenticate(with: key)
+        let list = try await selected.request("tools/list", params: modern)
+        XCTAssertEqual((list["tools"] as? [Any])?.count, 1)
+        await store.remove(fingerprint: id)
+        try await selected.waitForClose()
+    }
+
+    @MainActor
+    func testUnavailablePolicyCannotGrantTools() async throws {
+        let item = InMemoryKeychainItem()
+        item.data = Data("invalid".utf8)
+        let server = await fixture(store: PairedClientStore(storage: item.pairedClientStorage))
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        try await client.initialize()
+        let list = try await client.request("tools/list")
+        XCTAssertEqual((list["tools"] as? [Any])?.count, 0)
+    }
+
+    @MainActor
+    func testCodesAndOneTimeApprovalCarryAccess() async throws {
+        let issuer = PairingCodeIssuer()
+        let code = issuer.issue(access: .selected(["fixture_read"])).code
+        XCTAssertEqual(issuer.redeem(code), .selected(["fixture_read"]))
+        XCTAssertNil(issuer.redeem(code))
+        let server = await fixture(
+            prompt: ApprovalPromptRecorder(answer: .approved(pair: false, access: .selected([])))
+        )
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        let list = try await client.request("tools/list", params: modern)
+        XCTAssertEqual((list["tools"] as? [Any])?.count, 0)
+    }
+
+    func testLocalReadProfileRequiresReview() throws {
+        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.includingWeather)
+        let reads = definitions.filter { ClientAccess.readOnly.permits($0.localTool.name) }
+        XCTAssertEqual(Set(reads.map { $0.localTool.name }), ClientAccess.localReads)
+        for definition in reads {
+            XCTAssertEqual(definition.localTool.annotations.readOnlyHint, true)
+            XCTAssertEqual(definition.localTool.annotations.openWorldHint, false)
+            XCTAssertNotEqual(definition.kind, .capture)
+        }
+    }
+}
+
+extension AgentWorkloadTests {
+    func testExplicitNullPolicyDoesNotRestoreLegacyAccess() throws {
+        let legacy = Data(#"{"fingerprint":"test","label":"example","addedAt":0}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(PairedClient.self, from: legacy).access, .all)
+        let invalid = Data(#"{"fingerprint":"test","label":"example","addedAt":0,"policy":null}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(PairedClient.self, from: invalid))
+    }
+
+    func testUnnegotiatedTaskCannotSilentlyRunInline() async throws {
+        let server = await fixture(taskMode: true)
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        try await client.initialize()
+        do {
+            try await client.request("tools/call", params: ["name": "fixture_read", "task": [:]])
+            XCTFail("Unexpected inline run")
+        } catch is LoopbackClient.ReplyError {}
+        let metrics = await server.metrics
+        XCTAssertEqual(metrics.calls, 0)
     }
 }
