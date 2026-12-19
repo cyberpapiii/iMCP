@@ -72,7 +72,7 @@ final class LoopbackClient: @unchecked Sendable {
         try await request(
             "initialize",
             params: [
-                "protocolVersion": Version.latest,
+                "protocolVersion": Version.latestHandshake,
                 "capabilities": [String: Any](),
                 "clientInfo": ["name": clientName, "version": "1"],
             ]

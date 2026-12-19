@@ -63,17 +63,17 @@ final class CallToolDispatchTests: XCTestCase {
 
     func testResultsMapToTheirContentKinds() {
         let png = ToolCatalog.callResult(for: .binary(mimeType: "image/png", data: Data([1])))
-        XCTAssertEqual(png.content, [.image(data: "AQ==", mimeType: "image/png", annotations: nil, _meta: nil)])
+        XCTAssertEqual(png.content, [.image(Data([1]), mimeType: "image/png")])
         XCTAssertEqual(png.isError, false)
         let audio = ToolCatalog.callResult(for: .binary(mimeType: "audio/wav", data: Data([1])))
-        XCTAssertEqual(audio.content, [.audio(data: "AQ==", mimeType: "audio/wav", annotations: nil, _meta: nil)])
+        XCTAssertEqual(audio.content, [.audio(Data([1]), mimeType: "audio/wav")])
         let other = ToolCatalog.callResult(for: .binary(mimeType: "application/pdf", data: Data([1])))
-        XCTAssertEqual(other.content, [.text(text: "Unsupported binary result", annotations: nil, _meta: nil)])
+        XCTAssertEqual(other.content, [.text("Unsupported binary result")])
         XCTAssertEqual(other.isError, true)
         let failed = ToolCatalog.errorResult(for: CocoaError(.fileNoSuchFile), toolName: "x")
         XCTAssertEqual(
             failed.content,
-            [.text(text: "Tool execution failed. See iMCP logs for details.", annotations: nil, _meta: nil)]
+            [.text("Tool execution failed. See iMCP logs for details.")]
         )
         XCTAssertEqual(failed.isError, true)
     }

@@ -244,7 +244,7 @@ final class CaptureService: NSObject, Service {
                 do {
                     try await Task.sleep(for: .seconds(duration + audioReadDelay))
                     recorder.stop()
-                    return Value.data(mimeType: format.mimeType, try Data(contentsOf: tempURL))
+                    return ToolResult.binary(mimeType: format.mimeType, data: try Data(contentsOf: tempURL))
                 } catch {
                     recorder.stop()
                     throw error
@@ -373,13 +373,13 @@ final class CaptureService: NSObject, Service {
                 guard let imageData = format.encode(image) else {
                     throw ToolFailure("Failed to create \(format.rawValue.uppercased()) data")
                 }
-                return Value.data(mimeType: format.mimeType, imageData)
+                return ToolResult.binary(mimeType: format.mimeType, data: imageData)
             }
         }
 
     }
 
-    private func capturePicture(arguments: [String: Value]) async throws -> Value {
+    private func capturePicture(arguments: [String: Value]) async throws -> ToolResult {
         try await requestPermission(for: .video)
 
         let format = try Self.pictureFormat(arguments)
@@ -483,13 +483,13 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
     private let format: ImageFormat
     private let quality: Double
     private let maxDimension: Int
-    private let completion: (Result<Value, Error>) -> Void
+    private let completion: (Result<ToolResult, Error>) -> Void
 
     init(
         format: ImageFormat,
         quality: Double,
         maxDimension: Int,
-        completion: @escaping (Result<Value, Error>) -> Void
+        completion: @escaping (Result<ToolResult, Error>) -> Void
     ) {
         self.format = format
         self.quality = quality
@@ -521,6 +521,6 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
             completion(.failure(ToolFailure("Failed to convert to \(format.rawValue.uppercased())")))
             return
         }
-        completion(.success(.data(mimeType: format.mimeType, encoded)))
+        completion(.success(ToolResult.binary(mimeType: format.mimeType, data: encoded)))
     }
 }

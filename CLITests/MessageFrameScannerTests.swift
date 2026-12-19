@@ -24,7 +24,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     private var heartbeat: Data {
-        Data(NetworkTransport.Heartbeat().rawValue)
+        Data([0xF0, 0x9F, 0x92, 0x93, 0, 0, 0, 10, 0, 0, 0, 1])
     }
 
     func testEmitsEachNewlineDelimitedMessage() {

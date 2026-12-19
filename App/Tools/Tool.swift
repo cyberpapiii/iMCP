@@ -23,24 +23,21 @@ public struct Tool: Sendable {
         description: String,
         arguments: [any ToolArgumentDeclaration],
         annotations: MCP.Tool.Annotations,
+        implementation: @Sendable @escaping ([String: Value]) async throws -> ToolResult
+    ) {
+        self.init(name: name, description: description, inputSchema: Self.inputSchema(arguments),
+                  annotations: annotations, result: implementation)
+    }
+
+    init(
+        name: String,
+        description: String,
+        arguments: [any ToolArgumentDeclaration],
+        annotations: MCP.Tool.Annotations,
         implementation: @Sendable @escaping ([String: Value]) async throws -> Value
     ) {
-        self.init(
-            name: name,
-            description: description,
-            inputSchema: Self.inputSchema(arguments),
-            annotations: annotations,
-            result: { input in
-                let value = try await implementation(input)
-                switch value {
-                case .data(let mimeType?, let data)
-                where mimeType.hasPrefix("audio/") || mimeType.hasPrefix("image/"):
-                    return .binary(mimeType: mimeType, data: data)
-                default:
-                    return try Self.encodeJSON(value)
-                }
-            }
-        )
+        self.init(name: name, description: description, inputSchema: Self.inputSchema(arguments),
+                  annotations: annotations, result: { input in try Self.encodeJSON(try await implementation(input)) })
     }
 
     init<T: Encodable>(

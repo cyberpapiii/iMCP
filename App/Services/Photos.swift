@@ -297,7 +297,7 @@ final class PhotoService: Service {
         }
     }
 
-    private func fetchImageValue(for asset: PHAsset, maxDimension: Int) async throws -> Value {
+    private func fetchImageValue(for asset: PHAsset, maxDimension: Int) async throws -> ToolResult {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = false
@@ -329,7 +329,7 @@ final class PhotoService: Service {
             }
             requestID.withLock { $0 = id }
         }
-        return .data(mimeType: ImageFormat.jpeg.mimeType, jpegData)
+        return ToolResult.binary(mimeType: ImageFormat.jpeg.mimeType, data: jpegData)
     }
 
     private static let placeNameCache = PlaceNameCache()

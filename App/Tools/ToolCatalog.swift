@@ -41,7 +41,7 @@ struct ToolCatalog: Sendable {
                         mcpTool: .init(
                             name: tool.name,
                             description: tool.description,
-                            inputSchema: try Value(tool.inputSchema),
+                            inputSchema: try Value(encoding: tool.inputSchema),
                             annotations: tool.annotations
                         )
                     )
@@ -79,23 +79,23 @@ struct ToolCatalog: Sendable {
         switch result {
         case .binary(let mimeType, let data) where mimeType.hasPrefix("audio/"):
             return CallTool.Result(
-                content: [.audio(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)],
+                content: [.audio(data, mimeType: mimeType)],
                 isError: false
             )
         case .binary(let mimeType, let data) where mimeType.hasPrefix("image/"):
             return CallTool.Result(
-                content: [.image(data: data.base64EncodedString(), mimeType: mimeType, annotations: nil, _meta: nil)],
+                content: [.image(data, mimeType: mimeType)],
                 isError: false
             )
         case .json(let data):
             let encoded = jsonText(from: data)
             return CallTool.Result(
-                content: [.text(text: encoded.text, annotations: nil, _meta: nil)],
+                content: [.text(encoded.text)],
                 isError: encoded.isError
             )
         case .binary:
             return CallTool.Result(
-                content: [.text(text: "Unsupported binary result", annotations: nil, _meta: nil)],
+                content: [.text("Unsupported binary result")],
                 isError: true
             )
         }
@@ -106,7 +106,7 @@ struct ToolCatalog: Sendable {
     static func errorResult(for error: Error, toolName: String) -> CallTool.Result {
         Logger.server.error("Error executing tool \(toolName): \(error.localizedDescription)")
         return CallTool.Result(
-            content: [.text(text: sanitizedToolErrorMessage(for: error), annotations: nil, _meta: nil)],
+            content: [.text(sanitizedToolErrorMessage(for: error))],
             isError: true
         )
     }

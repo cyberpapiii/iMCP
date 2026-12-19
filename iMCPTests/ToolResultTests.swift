@@ -12,7 +12,7 @@ final class ToolResultTests: XCTestCase {
             arguments: [],
             annotations: .init(title: "Image Tool", readOnlyHint: true)
         ) { _ in
-            Value.data(mimeType: "image/png", imageData)
+            ToolResult.binary(mimeType: "image/png", data: imageData)
         }
 
         let result = try await tool([:])

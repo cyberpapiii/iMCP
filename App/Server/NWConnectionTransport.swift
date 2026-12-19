@@ -108,8 +108,20 @@ actor NWConnectionTransport: Transport {
         await onClose()
     }
 
-    func send(_ message: Data) async throws {
+    private var deniedRequest: MCP.ID?
+
+    func closeAfterReply(to id: MCP.ID) {
+        deniedRequest = id
+    }
+
+    func send(_ message: Data, options: TransportSendOptions) async throws {
         try await sendBytes(MessageFrameScanner.frame(message))
+        if let deniedRequest {
+            struct Reply: Decodable { let id: MCP.ID }
+            if (try? JSONDecoder().decode(Reply.self, from: message))?.id == deniedRequest {
+                Task { await self.disconnect() }
+            }
+        }
     }
 
     func receive() -> AsyncThrowingStream<Data, Swift.Error> {

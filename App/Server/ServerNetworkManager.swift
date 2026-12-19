@@ -320,9 +320,9 @@ actor ServerNetworkManager {
 
     /// The client's initialize: decides, asks if it must, pairs if it was
     /// asked to, and marks the session approved. False closes the connection.
-    private func admit(_ id: UUID, clientInfo: MCP.Client.Info) async -> Bool {
+    private func admit(_ id: UUID, clientInfo: String) async -> Bool {
         guard let session = connections[id]?.session else { return false }
-        let clientName = Self.sanitizedClientName(clientInfo.name)
+        let clientName = Self.sanitizedClientName(clientInfo)
 
         if case .none = session.auth {
             Logger.server.notice("\(AuthPreambleDiagnostics.noResponseGrace) connection=\(id)")
@@ -415,17 +415,17 @@ actor ServerNetworkManager {
     }
 
     private func registerHandlers(for server: MCP.Server, connectionID: UUID) async {
-        await server.withMethodHandler(ListPrompts.self) { _ in
+        await server.setHandler(for: ListPrompts.self) { _, _ in
             Logger.server.debug("Handling ListPrompts request for \(connectionID)")
             return ListPrompts.Result(prompts: [])
         }
 
-        await server.withMethodHandler(ListResources.self) { _ in
+        await server.setHandler(for: ListResources.self) { _, _ in
             Logger.server.debug("Handling ListResources request for \(connectionID)")
             return ListResources.Result(resources: [])
         }
 
-        await server.withMethodHandler(ListTools.self) { [weak self] _ in
+        await server.setHandler(for: ListTools.self) { [weak self] _, _ in
             guard let self else {
                 return ListTools.Result(tools: [])
             }
@@ -451,10 +451,10 @@ actor ServerNetworkManager {
             return ListTools.Result(tools: tools)
         }
 
-        await server.withMethodHandler(CallTool.self) { [weak self] params in
+        await server.setHandler(for: CallTool.self) { [weak self] params, _ in
             guard let self else {
                 return CallTool.Result(
-                    content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)],
+                    content: [.text("Server unavailable")],
                     isError: true
                 )
             }
@@ -469,10 +469,7 @@ actor ServerNetworkManager {
                     )
                     return CallTool.Result(
                         content: [
-                            .text(
-                                text: "Connection is not approved. Please approve the client in iMCP.",
-                                annotations: nil,
-                                _meta: nil
+                            .text("Connection is not approved. Please approve the client in iMCP."
                             )
                         ],
                         isError: true
@@ -481,10 +478,7 @@ actor ServerNetworkManager {
                     Logger.server.notice("Tool call rejected: iMCP is disabled")
                     return CallTool.Result(
                         content: [
-                            .text(
-                                text: "iMCP is currently disabled. Please enable it to use tools.",
-                                annotations: nil,
-                                _meta: nil
+                            .text("iMCP is currently disabled. Please enable it to use tools."
                             )
                         ],
                         isError: true
