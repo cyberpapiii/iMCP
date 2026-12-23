@@ -76,7 +76,7 @@ private struct FindMyPeopleSettingsSection: View {
                 StatusNote(level: .attention, text: message)
             }
 
-            Toggle(isOn: $peopleEnabled) {
+            Toggle(isOn: peopleToggle) {
                 Text("Allow approved MCP clients to read Find My People")
                 Text(
                     locationEnabled
@@ -85,13 +85,6 @@ private struct FindMyPeopleSettingsSection: View {
                 )
             }
             .disabled(!locationEnabled || bootstrapState != .configured || working)
-            .onChange(of: peopleEnabled) { _, enabled in
-                peopleMutationTask?.cancel()
-                peopleMutationTask = Task { @MainActor in
-                    guard !Task.isCancelled else { return }
-                    await lifecycle.setPeopleEnabled(enabled)
-                }
-            }
 
             ExternalLinkRow(title: "Setup Guide", url: AppLinks.findMyPeopleSetupGuide)
         } header: {
@@ -124,6 +117,21 @@ private struct FindMyPeopleSettingsSection: View {
                 "Clear Key Only removes the imported key and turns People off. Using People again needs a new capture. Purge Everything also deletes the installation identity, pending setup and recorded friend locations. Device history and named places are kept."
             )
         }
+    }
+
+    /// Only the owner's click writes; `refresh()` sets the state alone.
+    private var peopleToggle: Binding<Bool> {
+        Binding(
+            get: { peopleEnabled },
+            set: { enabled in
+                peopleEnabled = enabled
+                peopleMutationTask?.cancel()
+                peopleMutationTask = Task {
+                    guard !Task.isCancelled else { return }
+                    await lifecycle.setPeopleEnabled(enabled)
+                }
+            }
+        )
     }
 
     /// The next step of setup, or Remove once it is done.
@@ -202,14 +210,11 @@ private struct LocationHistorySection: View {
     var body: some View {
         Section {
             if phones.count > 1 {
-                Picker("iPhone to follow", selection: $trackedPhone) {
+                Picker("iPhone to follow", selection: phoneChoice) {
                     Text("Most recently seen").tag("")
                     ForEach(phones) { phone in
                         Text(phone.model.map { "\(phone.name) (\($0))" } ?? phone.name).tag(phone.id)
                     }
-                }
-                .onChange(of: trackedPhone) { _, id in
-                    lifecycle.trackedPhone.write(id.isEmpty ? nil : id)
                 }
             }
             HStack(alignment: .firstTextBaseline) {
@@ -288,7 +293,16 @@ private struct LocationHistorySection: View {
         }
     }
 
-    /// How much is recorded and since when.
+    private var phoneChoice: Binding<String> {
+        Binding(
+            get: { trackedPhone },
+            set: { id in
+                trackedPhone = id
+                lifecycle.trackedPhone.write(id.isEmpty ? nil : id)
+            }
+        )
+    }
+
     private var headline: String {
         guard let summary else { return "Reading…" }
         guard summary.sampleCount > 0 else { return "No positions recorded yet" }
@@ -297,7 +311,6 @@ private struct LocationHistorySection: View {
         return "\(count) since \(oldest.formatted(date: .abbreviated, time: .omitted))"
     }
 
-    /// What else the history holds: friends' positions and named places.
     private var subline: String {
         guard let summary else { return " " }
         var parts: [String] = []

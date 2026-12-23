@@ -59,7 +59,8 @@ private struct LocationWindowView: View {
             scene: model.scene,
             latest: model.latest,
             latestTitle: model.latest.map { "\($0.deviceName) · \(RelativeAge.text(since: $0.at))" },
-            selectedItemID: model.selectedItemID
+            selectedItemID: model.selectedItemID,
+            mode: mapMode
         )
         .equatable()
         .frame(minWidth: DesignTokens.Size.locationMapMinWidth)
@@ -67,7 +68,7 @@ private struct LocationWindowView: View {
             VStack(spacing: 0) {
                 LocationSidebar(
                     model: model,
-                    summary: model.timeline.map(LocationTimelineItems.summaryText),
+                    summary: model.timeline.map(LocationTimelineItems.summary) ?? .loading,
                     range: model.timeline?.range,
                     items: model.items,
                     lookups: model.lookups,
@@ -188,7 +189,7 @@ private struct LocationWindowView: View {
     }
 
     private var dayTitle: some View {
-        let title = LocationTimelineItems.periodTitle(lastDay: model.selectedDay, days: model.period.days)
+        let title = LocationTimelineItems.periodTitle(lastDay: model.selectedDay, period: model.period)
         return Text(title)
             .font(.headline)
             .lineLimit(1)

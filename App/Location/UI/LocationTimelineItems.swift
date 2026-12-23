@@ -105,20 +105,9 @@ enum LocationTimelineItems {
         return closest
     }
 
-    /// What was looked up about an unnamed stop. A stop with no lookup yet is
-    /// still being looked up.
-    struct StopLookup: Equatable {
-        /// The nearest street address: a street number, not a destination.
-        var address: String?
-        /// The nearest venues, closest first. Same list the tools report.
-        var venues: [NearbyVenue]
-        /// The one venue clear enough to offer; see `suggestion(from:)`.
-        var suggestion: NearbyVenue?
-    }
-
     /// A stop's title. `lookup` is nil while the address is being looked up;
     /// the title then holds the row's place and is drawn as a placeholder.
-    static func stopTitle(place: NamedPlace?, lookup: StopLookup?) -> String {
+    static func stopTitle(place: NamedPlace?, lookup: SpotLookup?) -> String {
         StayName.title(place: place?.name, address: lookup?.address, wording: .window)
     }
 
@@ -185,6 +174,8 @@ enum LocationTimelineItems {
         let ids: [String]
         let latitude: Double
         let longitude: Double
+        /// The named place it marks, nil for unnamed stays.
+        let placeID: String?
         let title: String
         let diameter: CGFloat
         let kind: StopKind
@@ -238,6 +229,7 @@ enum LocationTimelineItems {
                 ids: group.ids,
                 latitude: group.place?.latitude ?? group.latitude,
                 longitude: group.place?.longitude ?? group.longitude,
+                placeID: group.place?.id,
                 title: group.place?.name ?? duration(group.duration),
                 diameter: pinDiameter(for: group.duration),
                 kind: StopKind(group.place)
@@ -260,11 +252,11 @@ enum LocationTimelineItems {
     /// `limit`, thinned evenly, so drawing stays quick.
     static func heatPoints(
         samples: [LocationSample],
-        paths: [Segment],
+        paths: [TrackSegment],
         spacing: CLLocationDistance = 25,
         limit: Int = 6000
     ) -> [HeatPoint] {
-        var points = samples.filter { VisitInference.isUsable($0, rules: VisitInference.Rules()) }.map {
+        var points = samples.filter { VisitInference.isUsable($0) }.map {
             HeatPoint(latitude: $0.latitude, longitude: $0.longitude, weight: 1)
         }
         for path in paths {
@@ -295,10 +287,10 @@ enum LocationTimelineItems {
     /// over the pin. They become the stop's centre, once, so the line only
     /// shows movement and meets the pin where it is drawn.
     static func collapsingStays(
-        _ segments: [Segment],
+        _ segments: [TrackSegment],
         visits: [Visit],
         anchors: [String: CLLocationCoordinate2D] = [:]
-    ) -> [Segment] {
+    ) -> [TrackSegment] {
         segments.compactMap { segment in
             var points: [CLLocationCoordinate2D] = []
             var times: [Date] = []
@@ -332,14 +324,23 @@ enum LocationTimelineItems {
                 times.append(time)
                 pointsInStay += 1
             }
-            return points.count > 1 ? Segment(points: points, times: times, stops: stops) : nil
+            return points.count > 1 ? TrackSegment(points: points, times: times, stops: stops) : nil
         }
     }
 
-    /// The line above the list: whose day it is, how many stops, and whether
-    /// the record has holes.
-    static func summaryText(_ timeline: DeviceTimeline) -> String {
-        let device = timeline.deviceName.isEmpty ? "No device" : timeline.deviceName
+    /// The two lines above the list.
+    struct Summary: Equatable {
+        /// Whose day it is.
+        let device: String
+        /// How many stops, and whether the record has holes.
+        let detail: String
+
+        /// Until the history has been read; the blank keeps the second
+        /// line's room.
+        static let loading = Summary(device: "Reading the recorded history…", detail: " ")
+    }
+
+    static func summary(_ timeline: DeviceTimeline) -> Summary {
         let stops = timeline.visits.count == 1 ? "1 stop" : "\(timeline.visits.count) stops"
         let gaps: String
         if let longest = timeline.gaps.map(\.duration).max() {
@@ -350,7 +351,10 @@ enum LocationTimelineItems {
         } else {
             gaps = "no gaps"
         }
-        return "\(device) · \(stops) · \(gaps)"
+        return Summary(
+            device: timeline.deviceName.isEmpty ? "No device" : timeline.deviceName,
+            detail: "\(stops) · \(gaps)"
+        )
     }
 
     /// The status strip's last part: when the device was last recorded and
@@ -367,10 +371,11 @@ enum LocationTimelineItems {
 
     /// The Location window's title: the day itself, or the first and last
     /// day when several are shown.
-    static func periodTitle(lastDay: Date, days: Int, calendar: Calendar = .current) -> String {
-        if days == LocationPeriod.all.days { return "All History" }
+    static func periodTitle(lastDay: Date, period: LocationPeriod, calendar: Calendar = .current) -> String {
+        if period == .all { return "All History" }
         let last = calendar.startOfDay(for: lastDay)
-        guard days > 1, let first = calendar.date(byAdding: .day, value: -(days - 1), to: last) else {
+        guard period != .day, let first = calendar.date(byAdding: .day, value: -(period.days - 1), to: last)
+        else {
             var day = Date.FormatStyle.dateTime.weekday(.wide).month().day()
             day.calendar = calendar
             day.timeZone = calendar.timeZone
@@ -398,35 +403,6 @@ enum LocationTimelineItems {
         date.formatted(date: .omitted, time: .shortened)
     }
 
-    private static func sameCoordinates(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {
-        lhs.latitude == rhs.latitude && lhs.longitude == rhs.longitude
-    }
-
-    /// Track segments the map may draw as a solid line: consecutive usable
-    /// samples closer in time than the gap rule. Anything wider is a gap and
-    /// is drawn dashed, because a straight line across an hour of silence
-    /// would claim a route nobody observed.
-    struct Segment: Equatable {
-        let points: [CLLocationCoordinate2D]
-        /// One timestamp per point, so the map can colour the line by time.
-        let times: [Date]
-        /// The indexes of points that are a stay's pin rather than a fix
-        /// recorded on the move.
-        let stops: Set<Int>
-
-        init(points: [CLLocationCoordinate2D], times: [Date] = [], stops: Set<Int> = []) {
-            self.points = points
-            self.times = times
-            self.stops = stops
-        }
-
-        static func == (lhs: Segment, rhs: Segment) -> Bool {
-            lhs.times == rhs.times
-                && lhs.stops == rhs.stops
-                && lhs.points.elementsEqual(rhs.points, by: LocationTimelineItems.sameCoordinates)
-        }
-    }
-
     /// A run of consecutive track points that share one colour band, so the
     /// map can draw a gradient as a manageable number of solid polylines.
     /// `progress` is 0 at the start of the drawn track and 1 at its end.
@@ -439,53 +415,23 @@ enum LocationTimelineItems {
 
         static func == (lhs: ColourRun, rhs: ColourRun) -> Bool {
             lhs.progress == rhs.progress
-                && lhs.points.elementsEqual(rhs.points, by: LocationTimelineItems.sameCoordinates)
+                && lhs.points.isSamePath(as: rhs.points)
         }
     }
 
-    static func trackSpan(of segments: [Segment]) -> ClosedRange<Date>? {
+    static func trackSpan(of segments: [TrackSegment]) -> ClosedRange<Date>? {
         let times = segments.flatMap(\.times)
         guard let first = times.min(), let last = times.max() else { return nil }
         return first ... last
     }
 
-    /// Chaikin corner cutting: each corner is replaced by two points a
-    /// quarter of the way along its edges, so a zigzag of sparse fixes
-    /// reads as a path. The ends stay exactly where the fixes were, and the
-    /// cut never leaves the triangle of the three fixes around a corner.
-    static func smoothed(_ points: [CLLocationCoordinate2D], iterations: Int = 2) -> [CLLocationCoordinate2D] {
-        guard points.count > 2, iterations > 0 else { return points }
-        var current = points
-        for _ in 0 ..< iterations {
-            var next: [CLLocationCoordinate2D] = [current[0]]
-            for index in 0 ..< (current.count - 1) {
-                let a = current[index]
-                let b = current[index + 1]
-                next.append(
-                    CLLocationCoordinate2D(
-                        latitude: a.latitude * 0.75 + b.latitude * 0.25,
-                        longitude: a.longitude * 0.75 + b.longitude * 0.25
-                    )
-                )
-                next.append(
-                    CLLocationCoordinate2D(
-                        latitude: a.latitude * 0.25 + b.latitude * 0.75,
-                        longitude: a.longitude * 0.25 + b.longitude * 0.75
-                    )
-                )
-            }
-            next.append(current[current.count - 1])
-            current = next
-        }
-        return current
-    }
-
-    /// Split the drawn track (already shaped by `RouteMatching.shape`) into runs by distance travelled, in `bands` equal
-    /// steps of the whole drawn length. Adjacent runs share their boundary
-    /// point so the line stays continuous. Segments keep their order, so a
-    /// gap in the record still advances the colour across it.
+    /// Splits journeys already shaped by `RouteMatching.shape` into runs by
+    /// distance travelled, in `bands` equal steps of the whole drawn length.
+    /// Adjacent runs share their boundary point so the line stays
+    /// continuous. Segments keep their order, so a gap in the record still
+    /// advances the colour across it.
     static func colourRuns(
-        segments: [Segment],
+        segments: [TrackSegment],
         bands: Int = 96
     ) -> [ColourRun] {
         let steps = max(1, bands)
@@ -526,21 +472,18 @@ enum LocationTimelineItems {
         steps <= 1 ? 0 : Double(band) / Double(steps - 1)
     }
 
-    static func solidSegments(
-        samples: [LocationSample],
-        rules: VisitInference.Rules = VisitInference.Rules()
-    ) -> [Segment] {
+    static func solidSegments(samples: [LocationSample]) -> [TrackSegment] {
         let track =
             samples
-            .filter { VisitInference.isUsable($0, rules: rules) }
+            .filter { VisitInference.isUsable($0) }
             .sorted { $0.timestamp < $1.timestamp }
-        var segments: [Segment] = []
+        var segments: [TrackSegment] = []
         var current: [CLLocationCoordinate2D] = []
         var times: [Date] = []
         var previous: Date?
         for sample in track {
-            if let previous, sample.timestamp.timeIntervalSince(previous) > rules.maximumGap {
-                if current.count > 1 { segments.append(Segment(points: current, times: times)) }
+            if let previous, sample.timestamp.timeIntervalSince(previous) > VisitInference.maximumGap {
+                if current.count > 1 { segments.append(TrackSegment(points: current, times: times)) }
                 current = []
                 times = []
             }
@@ -548,7 +491,7 @@ enum LocationTimelineItems {
             times.append(sample.timestamp)
             previous = sample.timestamp
         }
-        if current.count > 1 { segments.append(Segment(points: current, times: times)) }
+        if current.count > 1 { segments.append(TrackSegment(points: current, times: times)) }
         return segments
     }
 
@@ -564,8 +507,39 @@ enum LocationTimelineItems {
 
         static func == (lhs: GapSpan, rhs: GapSpan) -> Bool {
             lhs.gap == rhs.gap
-                && lhs.from.latitude == rhs.from.latitude && lhs.from.longitude == rhs.from.longitude
-                && lhs.to.latitude == rhs.to.latitude && lhs.to.longitude == rhs.to.longitude
+                && lhs.from.isSame(as: rhs.from)
+                && lhs.to.isSame(as: rhs.to)
+        }
+    }
+
+    /// The track as the map draws it.
+    struct DrawnTrack: Equatable {
+        let colourRuns: [ColourRun]
+        /// The same journeys as whole paths, for the heat map: drawn in one
+        /// colour, so where they overlap they build up.
+        let heatPaths: [TrackSegment]
+        /// Steps taken by air, each an arc, drawn apart from the journeys. A
+        /// hole in the record that was flown is one: a phone in flight mode
+        /// records nothing between the airports.
+        let flights: [TrackSegment]
+        /// Where time was spent, for the heat map's density layer.
+        let heatPoints: [HeatPoint]
+
+        init(
+            segments: [TrackSegment],
+            samples: [LocationSample],
+            gapSpans: [GapSpan],
+            routes: [String: RouteMatching.Answer]
+        ) {
+            let shaped = RouteMatching.shape(segments, routes: routes)
+            colourRuns = LocationTimelineItems.colourRuns(segments: shaped.ground)
+            heatPaths = shaped.ground
+            flights =
+                shaped.flights
+                + gapSpans.filter(\.isFlight).map {
+                    TrackSegment(points: RouteMatching.greatCircle(from: $0.from, to: $0.to))
+                }
+            heatPoints = LocationTimelineItems.heatPoints(samples: samples, paths: shaped.ground)
         }
     }
 
@@ -613,4 +587,9 @@ enum LocationTimelineItems {
         let hours = max(0, duration / 3600)
         return CGFloat(min(36, 12 + hours.squareRoot() * 4))
     }
+}
+
+extension SpotLookup {
+    /// The one venue clear enough to offer as the stop's name.
+    var suggestion: NearbyVenue? { LocationTimelineItems.suggestion(from: venues) }
 }

@@ -12,8 +12,8 @@ final class RouteMatchingTests: XCTestCase {
         CLLocationCoordinate2D(latitude: home.latitude + meters / 111_000, longitude: home.longitude)
     }
 
-    private func segment(_ points: [CLLocationCoordinate2D], minutesApart: Double) -> LocationTimelineItems.Segment {
-        LocationTimelineItems.Segment(
+    private func segment(_ points: [CLLocationCoordinate2D], minutesApart: Double) -> TrackSegment {
+        TrackSegment(
             points: points,
             times: points.indices.map { base.addingTimeInterval(Double($0) * minutesApart * 60) }
         )
@@ -54,8 +54,8 @@ final class RouteMatchingTests: XCTestCase {
         let street = [CLLocationCoordinate2D(latitude: home.latitude, longitude: home.longitude + 0.0003), corner]
         // Two walks from home to the same corner, each passing a fix a few
         // metres apart halfway; home is a stay both times.
-        func walk(_ jitter: Double) -> LocationTimelineItems.Segment {
-            LocationTimelineItems.Segment(
+        func walk(_ jitter: Double) -> TrackSegment {
+            TrackSegment(
                 points: [
                     home, CLLocationCoordinate2D(latitude: corner.latitude, longitude: corner.longitude + jitter),
                 ],

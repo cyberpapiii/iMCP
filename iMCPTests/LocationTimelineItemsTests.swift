@@ -51,7 +51,7 @@ final class LocationTimelineItemsTests: XCTestCase {
             arrival: samples.first!.timestamp,
             lastObserved: samples.last!.timestamp,
             ending: ending,
-            place: place
+            match: place.map(PlaceMatch.inside) ?? .unnamed
         )
     }
 
@@ -210,11 +210,11 @@ final class LocationTimelineItemsTests: XCTestCase {
             CLLocationCoordinate2D(latitude: 1, longitude: 0),
             CLLocationCoordinate2D(latitude: 1, longitude: 1),
         ]
-        let smooth = LocationTimelineItems.smoothed(corner, iterations: 1)
+        let smooth = RouteMatching.smoothed(corner, iterations: 1)
         XCTAssertEqual(smooth.first?.latitude, 0)
         XCTAssertEqual(smooth.last?.longitude, 1)
         XCTAssertFalse(smooth.contains { $0.latitude == 1 && $0.longitude == 0 }, "the corner itself is cut")
-        XCTAssertEqual(LocationTimelineItems.smoothed(Array(corner.prefix(2))).count, 2, "a plain line is left alone")
+        XCTAssertEqual(RouteMatching.smoothed(Array(corner.prefix(2))).count, 2, "a plain line is left alone")
     }
 
     func testGapSearchPreservesDuplicateBoundariesAndGapOrder() {
@@ -252,17 +252,17 @@ final class LocationTimelineItemsTests: XCTestCase {
             )
         }
         XCTAssertEqual(
-            LocationTimelineItems.summaryText(timeline([], visits: visits)),
-            "Rob's iPhone · 2 stops · no gaps"
+            LocationTimelineItems.summary(timeline([], visits: visits)),
+            LocationTimelineItems.Summary(device: "Rob's iPhone", detail: "2 stops · no gaps")
         )
         XCTAssertEqual(
-            LocationTimelineItems.summaryText(
+            LocationTimelineItems.summary(
                 timeline([CoverageGap(from: base, to: base.addingTimeInterval(80 * 60))], visits: [visits[0]])
             ),
-            "Rob's iPhone · 1 stop · 1 gap of 1h 20m"
+            LocationTimelineItems.Summary(device: "Rob's iPhone", detail: "1 stop · 1 gap of 1h 20m")
         )
         XCTAssertEqual(
-            LocationTimelineItems.summaryText(
+            LocationTimelineItems.summary(
                 timeline(
                     [
                         CoverageGap(from: base, to: base.addingTimeInterval(20 * 60)),
@@ -272,7 +272,7 @@ final class LocationTimelineItemsTests: XCTestCase {
                     device: ""
                 )
             ),
-            "No device · 0 stops · 2 gaps, longest 3h"
+            LocationTimelineItems.Summary(device: "No device", detail: "0 stops · 2 gaps, longest 3h")
         )
 
         let now = base.addingTimeInterval(86400)
@@ -291,8 +291,8 @@ final class LocationTimelineItemsTests: XCTestCase {
         XCTAssertEqual(seen(3 * 86400, accuracy: nil), "Last seen 3d ago")
         XCTAssertEqual(LocationTimelineItems.lastSeenText(at: nil, accuracyMeters: nil, now: now), "Not seen yet")
 
-        let found = LocationTimelineItems.StopLookup(address: "112 Harbor St", venues: [], suggestion: nil)
-        let nothing = LocationTimelineItems.StopLookup(address: nil, venues: [], suggestion: nil)
+        let found = SpotLookup(venues: [], address: "112 Harbor St")
+        let nothing = SpotLookup(venues: [], address: nil)
         XCTAssertEqual(LocationTimelineItems.stopTitle(place: nil, lookup: found), "Near 112 Harbor St")
         XCTAssertEqual(LocationTimelineItems.stopTitle(place: nil, lookup: nothing), "Unnamed place")
         XCTAssertEqual(LocationTimelineItems.stopTitle(place: nil, lookup: nil), "Unnamed place")
@@ -450,7 +450,7 @@ final class LocationTimelineItemsTests: XCTestCase {
             CLLocationCoordinate2D(latitude: office.latitude + 0.001, longitude: office.longitude),
         ]
         let after = here.lastObserved
-        let segment = LocationTimelineItems.Segment(
+        let segment = TrackSegment(
             points: jitter + walk,
             times: here.samples.map(\.timestamp) + [after.addingTimeInterval(60), after.addingTimeInterval(120)]
         )
@@ -469,7 +469,7 @@ final class LocationTimelineItemsTests: XCTestCase {
     }
 
     func testHeatPointsFillJourneysAndStayUnderTheLimit() {
-        let walk = LocationTimelineItems.Segment(points: [
+        let walk = TrackSegment(points: [
             CLLocationCoordinate2D(latitude: home.latitude, longitude: home.longitude),
             CLLocationCoordinate2D(latitude: home.latitude + 0.01, longitude: home.longitude),  // about 1.1 km
         ])
@@ -505,19 +505,19 @@ final class LocationTimelineItemsTests: XCTestCase {
         calendar.locale = Locale(identifier: "en_US")
         let saturday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 7, hour: 15))!
         XCTAssertEqual(
-            LocationTimelineItems.periodTitle(lastDay: saturday, days: 1, calendar: calendar),
+            LocationTimelineItems.periodTitle(lastDay: saturday, period: .day, calendar: calendar),
             "Saturday, Nov 7"
         )
         XCTAssertEqual(
-            LocationTimelineItems.periodTitle(lastDay: saturday, days: 7, calendar: calendar),
+            LocationTimelineItems.periodTitle(lastDay: saturday, period: .week, calendar: calendar),
             "Nov 1\u{2009}–\u{2009}7"
         )
         let firstOfDecember = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
         XCTAssertEqual(
-            LocationTimelineItems.periodTitle(lastDay: firstOfDecember, days: 3, calendar: calendar),
-            "Nov 29\u{2009}–\u{2009}Dec 1"
+            LocationTimelineItems.periodTitle(lastDay: firstOfDecember, period: .week, calendar: calendar),
+            "Nov 25\u{2009}–\u{2009}Dec 1"
         )
-        XCTAssertEqual(LocationTimelineItems.periodTitle(lastDay: base, days: LocationPeriod.all.days), "All History")
+        XCTAssertEqual(LocationTimelineItems.periodTitle(lastDay: base, period: .all), "All History")
     }
 }
 

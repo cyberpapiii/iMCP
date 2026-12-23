@@ -230,7 +230,7 @@ actor FindMyPeopleReadiness {
         }
         _ = try await loadAndRecord(candidate)
         _ = try await storage.loadOrCreateIdentitySecret()
-        try await storage.replaceDatabaseKey(candidate) { _ in }
+        try await storage.replaceDatabaseKey(candidate)
     }
 
     /// Turns People off and deletes the imported key. Using People again

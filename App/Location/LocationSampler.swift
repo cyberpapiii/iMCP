@@ -190,9 +190,6 @@ actor LocationSampler {
             let owner = owners[device.id]
             return LocationSample(
                 provider: LocationSampleProvider.web,
-                subjectID: device.id,
-                subjectKind: LocationSubjectKind.device,
-                sourceDeviceID: device.id,
                 deviceID: device.id,
                 deviceName: device.name,
                 personName: owner?.name ?? "Unknown",
@@ -206,7 +203,6 @@ actor LocationSampler {
         }
     }
 
-    /// The signed-in user's iPhones.
     static func ownPhones(in snapshot: FindMySnapshot) -> [FindMyDevice] {
         let currentUserDeviceIDs = Set(
             snapshot.people.first(where: \.isMe)?.devices.map(\.id) ?? []
@@ -237,9 +233,6 @@ actor LocationSampler {
         fixes.map { fix in
             LocationSample(
                 provider: LocationSampleProvider.people,
-                subjectID: fix.identifier,
-                subjectKind: LocationSubjectKind.person,
-                sourceDeviceID: nil,
                 deviceID: fix.identifier,
                 deviceName: "Find My People",
                 personName: fix.name,

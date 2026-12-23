@@ -1,21 +1,18 @@
 import CoreLocation
 import Foundation
 import OSLog
-import SQLite3
 
 private let log = Logger.service("location.history")
 
 extension LocationSubjectKey {
     static func person(of sample: LocationSample) -> String {
-        person(provider: sample.provider, subjectID: sample.subjectID, personName: sample.personName)
+        person(provider: sample.provider, subjectID: sample.deviceID, personName: sample.personName)
     }
 }
 
 struct LocationSample: Sendable, Equatable {
     let provider: String
-    let subjectID: String
-    let subjectKind: String
-    let sourceDeviceID: String?
+    /// The device, or for a Find My People row the friend's identifier.
     let deviceID: String
     let deviceName: String
     let personName: String
@@ -28,9 +25,6 @@ struct LocationSample: Sendable, Equatable {
 
     init(
         provider: String = LocationSampleProvider.web,
-        subjectID: String? = nil,
-        subjectKind: String = LocationSubjectKind.device,
-        sourceDeviceID: String? = nil,
         deviceID: String,
         deviceName: String,
         personName: String,
@@ -42,9 +36,6 @@ struct LocationSample: Sendable, Equatable {
         timestamp: Date
     ) {
         self.provider = provider
-        self.subjectID = subjectID ?? deviceID
-        self.subjectKind = subjectKind
-        self.sourceDeviceID = sourceDeviceID ?? (provider == LocationSampleProvider.web ? deviceID : nil)
         self.deviceID = deviceID
         self.deviceName = deviceName
         self.personName = personName
@@ -161,8 +152,6 @@ enum LocationHistoryError: Swift.Error, ClientFacingError, Equatable {
     }
 }
 
-/// The device recording without Find My People rows: what tool health and the
-/// window both mean by "recording".
 /// Maps' answer for one spot: the venues around it, closest first, and its
 /// street address.
 struct SpotLookup: Sendable, Equatable, Codable {
@@ -170,6 +159,8 @@ struct SpotLookup: Sendable, Equatable, Codable {
     var address: String?
 }
 
+/// The device recording without Find My People rows: what tool health and the
+/// window both mean by "recording".
 struct DeviceRecording: Sendable, Equatable {
     let began: Date
     /// The newest fix, the signed-in user's own when there is one.
@@ -182,13 +173,9 @@ struct DeviceRecording: Sendable, Equatable {
 /// fix — so anything historical has to be recorded here as it happens. Nothing
 /// in this file leaves the Mac.
 actor LocationHistoryStore {
-    /// How long a recorded fix is kept. Apple exposes no history of its own,
-    /// so this file is the only record; it still has to stop growing.
-    static let retention: TimeInterval = 90 * 24 * 60 * 60
-
     private let url: URL
     private let now: @Sendable () -> Date
-    private var handle: OpaquePointer?
+    private var database: WritableSQLite?
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     init(
@@ -200,7 +187,6 @@ actor LocationHistoryStore {
     }
 
     deinit {
-        if let handle { sqlite3_close(handle) }
         watchers.values.forEach { $0.finish() }
     }
 
@@ -243,12 +229,8 @@ actor LocationHistoryStore {
     /// seen, so a repeated fix refreshes those display-only fields.
     func record(_ samples: [LocationSample]) throws -> Int {
         guard !samples.isEmpty else { return 0 }
-        let db = try connection()
         let sql = """
-            INSERT INTO samples
-            (provider, subject_id, subject_kind, source_device_id,
-             device_id, device_name, person_name, is_me, latitude, longitude,
-             accuracy, position_type, timestamp)
+            INSERT INTO samples (subject_id, subject_kind, source_device_id, \(Self.sampleColumns))
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider, subject_id, timestamp) DO UPDATE SET
                 device_name = excluded.device_name,
@@ -256,46 +238,11 @@ actor LocationHistoryStore {
             WHERE samples.device_name IS NOT excluded.device_name
                OR samples.person_name IS NOT excluded.person_name
             """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
+        let written = try query { db in
+            let written = try samples.reduce(0) { try $0 + db.run(sql, Self.subject(of: $1) + Self.values(of: $1)) }
+            try prune(db)
+            return written
         }
-        defer { sqlite3_finalize(statement) }
-
-        var written = 0
-        for sample in samples {
-            sqlite3_reset(statement)
-            sqlite3_bind_text(statement, 1, sample.provider, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 2, sample.subjectID, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 3, sample.subjectKind, -1, SQLITE_TRANSIENT)
-            if let sourceDeviceID = sample.sourceDeviceID {
-                sqlite3_bind_text(statement, 4, sourceDeviceID, -1, SQLITE_TRANSIENT)
-            } else {
-                sqlite3_bind_null(statement, 4)
-            }
-            sqlite3_bind_text(statement, 5, sample.deviceID, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 6, sample.deviceName, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 7, sample.personName, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_int(statement, 8, sample.isMe ? 1 : 0)
-            sqlite3_bind_double(statement, 9, sample.latitude)
-            sqlite3_bind_double(statement, 10, sample.longitude)
-            if let accuracy = sample.accuracyMeters {
-                sqlite3_bind_double(statement, 11, accuracy)
-            } else {
-                sqlite3_bind_null(statement, 11)
-            }
-            if let positionType = sample.positionType {
-                sqlite3_bind_text(statement, 12, positionType, -1, SQLITE_TRANSIENT)
-            } else {
-                sqlite3_bind_null(statement, 12)
-            }
-            sqlite3_bind_double(statement, 13, sample.timestamp.timeIntervalSince1970)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw Self.unavailable(db)
-            }
-            written += Int(sqlite3_changes(db))
-        }
-        try prune(db)
         try enforceOwnerOnlyPermissions()
         if written > 0 { changed() }
         return written
@@ -311,14 +258,13 @@ actor LocationHistoryStore {
         everySeconds interval: Int? = nil,
         limit: Int = 1000,
         offset: Int = 0,
-        includePeople: Bool = false
+        includePeople: Bool
     ) throws -> [LocationSample] {
-        let db = try connection()
         var conditions = ["timestamp >= ?", "timestamp < ?"]
-        var values: [String] = []
+        var values: [SQLiteValue] = [.double(start.timeIntervalSince1970), .double(end.timeIntervalSince1970)]
         if !includePeople {
             conditions.append("provider != ?")
-            values.append(LocationSampleProvider.people)
+            values.append(.text(LocationSampleProvider.people))
         }
         // A web person's identifier names no column: it is the provider and
         // a lowercased name, so rows are matched on the whole key as read.
@@ -327,151 +273,105 @@ actor LocationHistoryStore {
             switch LocationSubjectKey.parse(person) {
             case .friend(let identifier):
                 conditions.append("provider = ? AND subject_id = ?")
-                values.append(LocationSampleProvider.people)
-                values.append(identifier)
+                values.append(.text(LocationSampleProvider.people))
+                values.append(.text(identifier))
             case .webPerson(let identifier):
                 conditions.append("provider = ?")
-                values.append(LocationSampleProvider.web)
+                values.append(.text(LocationSampleProvider.web))
                 webPerson = identifier
             case .name:
                 if includePeople {
-                    let matches = try logicalPersonIdentifiers(named: person, db: db)
+                    let matches = try logicalPersonIdentifiers(named: person)
                     guard matches.count < 2 else {
                         throw LocationHistoryError.ambiguousPerson(person, identifiers: matches)
                     }
                 }
                 conditions.append("person_name = ? COLLATE NOCASE")
-                values.append(person)
+                values.append(.text(person))
             }
         }
         if let device {
             conditions.append("device_name = ? COLLATE NOCASE")
-            values.append(device)
+            values.append(.text(device))
         }
         let sql = """
-            SELECT \(Self.sampleColumnList)
-            FROM samples
+            SELECT \(Self.sampleColumns) FROM samples
             WHERE \(conditions.joined(separator: " AND "))
             ORDER BY timestamp DESC, rowid DESC
             """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_double(statement, 1, start.timeIntervalSince1970)
-        sqlite3_bind_double(statement, 2, end.timeIntervalSince1970)
-        for (offset, value) in values.enumerated() {
-            sqlite3_bind_text(statement, Int32(offset + 3), value, -1, SQLITE_TRANSIENT)
-        }
-
-        var rows: [LocationSample] = []
         // Read newest first so a full `limit` drops the oldest rows, never
         // the latest; the result goes back out in time order. Downsampling
         // keeps the newest sample in each bucket per device.
         var lastBucket: [String: Int] = [:]
         var skip = offset
-        while true {
+        let newestFirst = try rows(sql, values, limit: limit) { row -> LocationSample? in
             try Task.checkCancellation()
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { break }
-            guard status == SQLITE_ROW else { throw Self.unavailable(db) }
-            let sample = Self.sample(from: statement)
-            if let webPerson, LocationSubjectKey.person(of: sample) != webPerson { continue }
+            guard let sample = Self.sample(from: row) else { return nil }
+            if let webPerson, LocationSubjectKey.person(of: sample) != webPerson { return nil }
             if let interval, interval > 0 {
                 let bucket = Int(sample.timestamp.timeIntervalSince1970) / interval
                 // Per device: a person's phone and watch thin independently.
-                let identity = "\(sample.provider):\(sample.subjectID):\(sample.sourceDeviceID ?? "")"
-                if lastBucket[identity] == bucket { continue }
+                let identity = "\(sample.provider):\(sample.deviceID)"
+                if lastBucket[identity] == bucket { return nil }
                 lastBucket[identity] = bucket
             }
-            if skip > 0 { skip -= 1; continue }
-            rows.append(sample)
-            if rows.count >= limit { break }
+            if skip > 0 {
+                skip -= 1
+                return nil
+            }
+            return sample
         }
-        return rows.reversed()
+        return newestFirst.reversed()
     }
 
     /// How much the store holds and how far back. Counting is cheap enough to
     /// do on demand and always honest.
     func summary() throws -> LocationHistorySummary {
-        let db = try connection()
-        var statement: OpaquePointer?
         let sql = """
             SELECT COUNT(*), MIN(timestamp), MAX(timestamp),
                    SUM(CASE WHEN provider = ? THEN 1 ELSE 0 END)
             FROM samples
             """
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
+        let placeCount = try places(includePeople: true).count
+        let summaries = try rows(sql, [.text(LocationSampleProvider.people)]) { row in
+            LocationHistorySummary(
+                sampleCount: Int(row.int64(0)),
+                peopleSampleCount: Int(row.int64(3)),
+                oldest: row.isNull(1) ? nil : Date(timeIntervalSince1970: row.double(1)),
+                newest: row.isNull(2) ? nil : Date(timeIntervalSince1970: row.double(2)),
+                placeCount: placeCount
+            )
         }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, LocationSampleProvider.people, -1, SQLITE_TRANSIENT)
-        guard sqlite3_step(statement) == SQLITE_ROW else {
-            throw Self.unavailable(db)
-        }
-        let count = Int(sqlite3_column_int64(statement, 0))
-        let oldest =
-            sqlite3_column_type(statement, 1) == SQLITE_NULL
-            ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, 1))
-        let newest =
-            sqlite3_column_type(statement, 2) == SQLITE_NULL
-            ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, 2))
-        return LocationHistorySummary(
-            sampleCount: count,
-            peopleSampleCount: Int(sqlite3_column_int64(statement, 3)),
-            oldest: oldest,
-            newest: newest,
-            placeCount: try places().count
-        )
+        guard let summary = summaries.first else { throw LocationHistoryError.unavailable }
+        return summary
     }
 
     func deviceRecording() throws -> DeviceRecording? {
-        let db = try connection()
-        var began: OpaquePointer?
-        guard
-            sqlite3_prepare_v2(db, "SELECT MIN(timestamp) FROM samples WHERE provider != ?", -1, &began, nil)
-                == SQLITE_OK
-        else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(began) }
-        sqlite3_bind_text(began, 1, LocationSampleProvider.people, -1, SQLITE_TRANSIENT)
-        guard sqlite3_step(began) == SQLITE_ROW else { throw Self.unavailable(db) }
-        guard sqlite3_column_type(began, 0) != SQLITE_NULL else { return nil }
-        let start = Date(timeIntervalSince1970: sqlite3_column_double(began, 0))
-
-        var latest: OpaquePointer?
-        let sql = """
-            SELECT \(Self.sampleColumnList) FROM samples
+        let devicesOnly = [SQLiteValue.text(LocationSampleProvider.people)]
+        let latest = try rows(
+            """
+            SELECT \(Self.sampleColumns) FROM samples
             WHERE provider != ?
             ORDER BY is_me DESC, timestamp DESC
             LIMIT 1
-            """
-        guard sqlite3_prepare_v2(db, sql, -1, &latest, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
+            """,
+            devicesOnly,
+            Self.sample(from:)
+        )
+        let began = try rows("SELECT MIN(timestamp) FROM samples WHERE provider != ?", devicesOnly) {
+            Date(timeIntervalSince1970: $0.double(0))
         }
-        defer { sqlite3_finalize(latest) }
-        sqlite3_bind_text(latest, 1, LocationSampleProvider.people, -1, SQLITE_TRANSIENT)
-        guard sqlite3_step(latest) == SQLITE_ROW else { throw Self.unavailable(db) }
-        return DeviceRecording(began: start, latest: Self.sample(from: latest))
+        guard let latest = latest.first, let began = began.first else { return nil }
+        return DeviceRecording(began: began, latest: latest)
     }
 
     /// Throws the recorded positions away. Named places survive: they are
     /// something the user typed, not something the sampler collected.
     func deleteSamples() throws {
-        let db = try connection()
-        guard
-            sqlite3_exec(
-                db,
-                "DELETE FROM samples; DELETE FROM routes; DELETE FROM spots; PRAGMA wal_checkpoint(TRUNCATE)",
-                nil,
-                nil,
-                nil
+        try query {
+            try $0.execute(
+                "DELETE FROM samples; DELETE FROM routes; DELETE FROM spots; PRAGMA wal_checkpoint(TRUNCATE)"
             )
-                == SQLITE_OK
-        else {
-            throw Self.unavailable(db)
         }
         changed()
     }
@@ -481,154 +381,102 @@ actor LocationHistoryStore {
     /// kept here and go with them: deleting the history deletes them, and
     /// they age out with it.
     func routes(for keys: [String]) throws -> [String: RouteMatching.Answer] {
-        guard !keys.isEmpty else { return [:] }
-        let db = try connection()
-        var found: [String: RouteMatching.Answer] = [:]
-        // SQLite's variable limit is far above a week of steps, but a long
-        // range is read in pages anyway.
-        for start in stride(from: 0, to: keys.count, by: 500) {
-            let page = Array(keys[start ..< min(keys.count, start + 500)])
-            let sql = "SELECT key, path FROM routes WHERE key IN (\(page.map { _ in "?" }.joined(separator: ",")))"
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw Self.unavailable(db) }
-            defer { sqlite3_finalize(statement) }
-            for (offset, key) in page.enumerated() {
-                sqlite3_bind_text(statement, Int32(offset + 1), key, -1, SQLITE_TRANSIENT)
-            }
-            while sqlite3_step(statement) == SQLITE_ROW {
-                let key = String(cString: sqlite3_column_text(statement, 0))
-                let count = Int(sqlite3_column_bytes(statement, 1)) / MemoryLayout<Double>.size
-                guard count >= 4, let bytes = sqlite3_column_blob(statement, 1) else {
-                    found[key] = RouteMatching.Answer.none
-                    continue
-                }
-                let values = UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: Double.self), count: count)
-                found[key] = .path(
+        try savedBlobs("path", in: "routes", for: keys).mapValues { path in
+            let size = MemoryLayout<Double>.size
+            let count = path.count / size
+            guard count >= 4 else { return RouteMatching.Answer.none }
+            return path.withUnsafeBytes { bytes in
+                .path(
                     stride(from: 0, to: count - 1, by: 2).map {
-                        CLLocationCoordinate2D(latitude: values[$0], longitude: values[$0 + 1])
+                        CLLocationCoordinate2D(
+                            latitude: bytes.loadUnaligned(fromByteOffset: $0 * size, as: Double.self),
+                            longitude: bytes.loadUnaligned(fromByteOffset: ($0 + 1) * size, as: Double.self)
+                        )
                     }
                 )
             }
         }
-        return found
     }
 
-    /// Keeps one route. Not a change to the history, so nothing watching the
-    /// store reloads for it.
+    /// Keeps one route; "no route" is an empty blob. Not a change to the
+    /// history, so nothing watching the store reloads for it.
     func saveRoute(_ answer: RouteMatching.Answer, for key: String) throws {
-        let db = try connection()
         var values: [Double] = []
         if case .path(let points) = answer {
             values = points.flatMap { [$0.latitude, $0.longitude] }
         }
-        var statement: OpaquePointer?
-        let sql = "INSERT OR REPLACE INTO routes (key, path, saved_at) VALUES (?, ?, ?)"
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw Self.unavailable(db) }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
-        if values.isEmpty {
-            // A null pointer would bind NULL; "no route" is an empty blob.
-            sqlite3_bind_zeroblob(statement, 2, 0)
-        } else {
-            values.withUnsafeBytes { bytes in
-                _ = sqlite3_bind_blob(statement, 2, bytes.baseAddress, Int32(bytes.count), SQLITE_TRANSIENT)
-            }
-        }
-        sqlite3_bind_double(statement, 3, now().timeIntervalSince1970)
-        guard sqlite3_step(statement) == SQLITE_DONE else { throw Self.unavailable(db) }
+        try saveBlob(values.withUnsafeBytes { Data($0) }, as: "path", in: "routes", for: key)
     }
 
     /// What Maps said about the spots the window's stops were at: the
     /// venues nearby and the street address, by building key. Like routes,
     /// they come from the recorded positions and go with them.
     func spots(for keys: [String]) throws -> [String: SpotLookup] {
-        guard !keys.isEmpty else { return [:] }
-        let db = try connection()
-        var found: [String: SpotLookup] = [:]
+        try savedBlobs("value", in: "spots", for: keys).compactMapValues {
+            try? JSONDecoder().decode(SpotLookup.self, from: $0)
+        }
+    }
+
+    /// Keeps one spot's lookup. Not a change to the history.
+    func saveSpot(_ spot: SpotLookup, for key: String) throws {
+        try saveBlob(try JSONEncoder().encode(spot), as: "value", in: "spots", for: key)
+    }
+
+    private func savedBlobs(_ column: String, in table: String, for keys: [String]) throws -> [String: Data] {
+        var found: [String: Data] = [:]
+        // SQLite's variable limit is far above a week of steps, but a long
+        // range is read in pages anyway.
         for start in stride(from: 0, to: keys.count, by: 500) {
-            let page = Array(keys[start ..< min(keys.count, start + 500)])
-            let sql = "SELECT key, value FROM spots WHERE key IN (\(page.map { _ in "?" }.joined(separator: ",")))"
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw Self.unavailable(db) }
-            defer { sqlite3_finalize(statement) }
-            for (offset, key) in page.enumerated() {
-                sqlite3_bind_text(statement, Int32(offset + 1), key, -1, SQLITE_TRANSIENT)
-            }
-            while sqlite3_step(statement) == SQLITE_ROW {
-                let key = String(cString: sqlite3_column_text(statement, 0))
-                guard let bytes = sqlite3_column_blob(statement, 1) else { continue }
-                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 1)))
-                if let spot = try? JSONDecoder().decode(SpotLookup.self, from: data) { found[key] = spot }
+            let page = keys[start ..< min(keys.count, start + 500)]
+            let placeholders = page.map { _ in "?" }.joined(separator: ",")
+            let sql = "SELECT key, \(column) FROM \(table) WHERE key IN (\(placeholders))"
+            for (key, blob) in try rows(sql, page.map(SQLiteValue.text), { ($0.text(0), $0.blob(1)) }) {
+                if let key { found[key] = blob ?? Data() }
             }
         }
         return found
     }
 
-    /// Keeps one spot's lookup. Not a change to the history.
-    func saveSpot(_ spot: SpotLookup, for key: String) throws {
-        let db = try connection()
-        let data = try JSONEncoder().encode(spot)
-        var statement: OpaquePointer?
-        let sql = "INSERT OR REPLACE INTO spots (key, value, saved_at) VALUES (?, ?, ?)"
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw Self.unavailable(db) }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
-        data.withUnsafeBytes { bytes in
-            _ = sqlite3_bind_blob(statement, 2, bytes.baseAddress, Int32(bytes.count), SQLITE_TRANSIENT)
+    private func saveBlob(_ blob: Data, as column: String, in table: String, for key: String) throws {
+        try query {
+            try $0.run(
+                "INSERT OR REPLACE INTO \(table) (key, \(column), saved_at) VALUES (?, ?, ?)",
+                [.text(key), .blob(blob), .double(now().timeIntervalSince1970)]
+            )
         }
-        sqlite3_bind_double(statement, 3, now().timeIntervalSince1970)
-        guard sqlite3_step(statement) == SQLITE_DONE else { throw Self.unavailable(db) }
     }
 
     func deletePeopleSamples() throws {
-        let db = try connection()
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM samples WHERE provider = ?", -1, &statement, nil) == SQLITE_OK
-        else {
-            throw Self.unavailable(db)
-        }
-        sqlite3_bind_text(statement, 1, LocationSampleProvider.people, -1, SQLITE_TRANSIENT)
-        // The checkpoint cannot truncate the WAL while the statement is live.
-        let stepped = sqlite3_step(statement)
-        sqlite3_finalize(statement)
-        guard stepped == SQLITE_DONE else { throw Self.unavailable(db) }
-        changed()
-        guard sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
+        try query { db in
+            try db.run("DELETE FROM samples WHERE provider = ?", [.text(LocationSampleProvider.people)])
+            changed()
+            try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         }
     }
 
     var fileURL: URL { url }
 
-    func places(includePeople: Bool = true) throws -> [NamedPlace] {
-        let db = try connection()
-        var statement: OpaquePointer?
-        let sql = """
+    func places(includePeople: Bool) throws -> [NamedPlace] {
+        try rows(
+            """
             SELECT id, name, latitude, longitude, radius, source, created_at, kind
             FROM places WHERE ? OR source != ? ORDER BY name ASC
-            """
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int(statement, 1, includePeople ? 1 : 0)
-        sqlite3_bind_text(statement, 2, NamedPlaceSource.findMyPeople, -1, SQLITE_TRANSIENT)
-        var rows: [NamedPlace] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            rows.append(
-                NamedPlace(
-                    id: String(cString: sqlite3_column_text(statement, 0)),
-                    name: String(cString: sqlite3_column_text(statement, 1)),
-                    latitude: sqlite3_column_double(statement, 2),
-                    longitude: sqlite3_column_double(statement, 3),
-                    radiusMeters: sqlite3_column_double(statement, 4),
-                    source: String(cString: sqlite3_column_text(statement, 5)),
-                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6)),
-                    kind: String(cString: sqlite3_column_text(statement, 7))
-                )
+            """,
+            [.int(includePeople ? 1 : 0), .text(NamedPlaceSource.findMyPeople)]
+        ) { row in
+            guard let id = row.text(0), let name = row.text(1), let source = row.text(5), let kind = row.text(7)
+            else { return nil }
+            return NamedPlace(
+                id: id,
+                name: name,
+                latitude: row.double(2),
+                longitude: row.double(3),
+                radiusMeters: row.double(4),
+                source: source,
+                createdAt: Date(timeIntervalSince1970: row.double(6)),
+                kind: kind
             )
         }
-        return rows
     }
 
     /// Creates a place, or moves and renames one that already exists.
@@ -648,7 +496,7 @@ actor LocationHistoryStore {
     ) throws -> NamedPlace {
         let name = try Self.requireName(typed)
         try Self.validate(latitude: latitude, longitude: longitude, radiusMeters: radiusMeters)
-        let existing = try places()
+        let existing = try places(includePeople: true)
         let target = previousName ?? name
         let match = existing.first { NamedPlace.isSameName($0.name, as: target) }
         if previousName != nil, match == nil {
@@ -685,7 +533,7 @@ actor LocationHistoryStore {
         kind: String
     ) throws -> NamedPlace {
         let name = try Self.requireName(typed)
-        let existing = try places()
+        let existing = try places(includePeople: true)
         guard let place = existing.first(where: { $0.id == id }) else {
             throw LocationHistoryError.unknownPlace(name)
         }
@@ -736,7 +584,6 @@ actor LocationHistoryStore {
     }
 
     private func write(_ place: NamedPlace) throws -> NamedPlace {
-        let db = try connection()
         let sql = """
             INSERT INTO places (id, name, latitude, longitude, radius, source, created_at, kind)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -748,21 +595,15 @@ actor LocationHistoryStore {
                 source = excluded.source,
                 kind = excluded.kind
             """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, place.id, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(statement, 2, place.name, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(statement, 3, place.latitude)
-        sqlite3_bind_double(statement, 4, place.longitude)
-        sqlite3_bind_double(statement, 5, place.radiusMeters)
-        sqlite3_bind_text(statement, 6, place.source, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(statement, 7, place.createdAt.timeIntervalSince1970)
-        sqlite3_bind_text(statement, 8, place.kind, -1, SQLITE_TRANSIENT)
-        guard sqlite3_step(statement) == SQLITE_DONE else {
-            throw Self.unavailable(db)
+        try query {
+            try $0.run(
+                sql,
+                [
+                    .text(place.id), .text(place.name), .double(place.latitude), .double(place.longitude),
+                    .double(place.radiusMeters), .text(place.source), .double(place.createdAt.timeIntervalSince1970),
+                    .text(place.kind),
+                ]
+            )
         }
         changed()
         return place
@@ -772,30 +613,43 @@ actor LocationHistoryStore {
     /// client has.
     @discardableResult
     func deletePlace(named name: String) throws -> Bool {
-        guard let match = try places().first(where: { NamedPlace.isSameName($0.name, as: name) })
+        guard let match = try places(includePeople: true).first(where: { NamedPlace.isSameName($0.name, as: name) })
         else { return false }
         return try deletePlace(id: match.id)
     }
 
     @discardableResult
     func deletePlace(id: String) throws -> Bool {
-        let db = try connection()
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM places WHERE id = ?", -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, id, -1, SQLITE_TRANSIENT)
-        guard sqlite3_step(statement) == SQLITE_DONE else { throw Self.unavailable(db) }
-        guard sqlite3_changes(db) > 0 else { return false }
+        guard try query({ try $0.run("DELETE FROM places WHERE id = ?", [.text(id)]) }) > 0 else { return false }
         changed()
         return true
     }
 
     // MARK: - Connection
 
-    private func connection() throws -> OpaquePointer {
-        if let handle { return handle }
+    /// Every use of the file goes through here, so what SQLite says about a
+    /// failure is logged and callers see one error.
+    @discardableResult
+    private func query<T>(_ body: (WritableSQLite) throws -> T) throws -> T {
+        do {
+            return try body(try connection())
+        } catch let error where error is SQLiteQueryError || error is WritableSQLite.OpenError {
+            log.error("Location history store failed: \(error.localizedDescription, privacy: .public)")
+            throw LocationHistoryError.unavailable
+        }
+    }
+
+    private func rows<T>(
+        _ sql: String,
+        _ bindings: [SQLiteValue],
+        limit: Int? = nil,
+        _ row: (SQLiteRow) throws -> T?
+    ) throws -> [T] {
+        try query { try $0.rows(sql, bindings, limit: limit, row) }
+    }
+
+    private func connection() throws -> WritableSQLite {
+        if let database { return database }
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory,
@@ -814,59 +668,22 @@ actor LocationHistoryStore {
                 throw LocationHistoryError.unavailable
             }
         }
-        var db: OpaquePointer?
-        guard
-            sqlite3_open_v2(
-                url.path,
-                &db,
-                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-                nil
-            ) == SQLITE_OK,
-            let db
-        else {
-            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
-            if let db { sqlite3_close(db) }
-            log.error("Failed to open the location history store: \(message, privacy: .public)")
-            throw LocationHistoryError.unavailable
-        }
-        do {
-            try Self.migrate(db)
-            try prune(db)
-            try enforceOwnerOnlyPermissions()
-        } catch {
-            sqlite3_close(db)
-            throw error
-        }
-        handle = db
+        let db = try WritableSQLite(path: url.path)
+        try Self.migrate(db)
+        try prune(db)
+        try enforceOwnerOnlyPermissions()
+        database = db
         return db
     }
 
-    private func prune(_ db: OpaquePointer) throws {
-        let cutoff = now().addingTimeInterval(-Self.retention).timeIntervalSince1970
-        for sql in [
-            "DELETE FROM samples WHERE timestamp < ?",
-            "DELETE FROM routes WHERE saved_at < ?",
-            "DELETE FROM spots WHERE saved_at < ?",
-        ] {
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw Self.unavailable(db)
-            }
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_double(statement, 1, cutoff)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw Self.unavailable(db)
-            }
-        }
+    private func prune(_ db: WritableSQLite) throws {
+        let cutoff = SQLiteValue.double(now().addingTimeInterval(-LocationPolicy.retention).timeIntervalSince1970)
+        try db.run("DELETE FROM samples WHERE timestamp < ?", [cutoff])
+        try db.run("DELETE FROM routes WHERE saved_at < ?", [cutoff])
+        try db.run("DELETE FROM spots WHERE saved_at < ?", [cutoff])
     }
 
-    private static func unavailable(_ db: OpaquePointer) -> LocationHistoryError {
-        let message = String(cString: sqlite3_errmsg(db))
-        log.error("Location history store failed: \(message, privacy: .public)")
-        return .unavailable
-    }
-
-    private static func migrate(_ db: OpaquePointer) throws {
+    private static func migrate(_ db: WritableSQLite) throws {
         let initialStatements = [
             "PRAGMA journal_mode = WAL",
             "PRAGMA secure_delete = ON",
@@ -916,15 +733,9 @@ actor LocationHistoryStore {
             )
             """,
         ]
-        for sql in initialStatements {
-            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw Self.unavailable(db)
-            }
-        }
+        try initialStatements.forEach(db.execute)
 
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
+        try db.execute("BEGIN IMMEDIATE")
         do {
             let columns = try columns(of: "samples", db)
             let additions = [
@@ -934,15 +745,10 @@ actor LocationHistoryStore {
                 ("source_device_id", "ALTER TABLE samples ADD COLUMN source_device_id TEXT"),
             ]
             for (column, sql) in additions where !columns.contains(column) {
-                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                    throw Self.unavailable(db)
-                }
+                try db.execute(sql)
             }
-            if !(try Self.columns(of: "places", db)).contains("kind") {
-                let sql = "ALTER TABLE places ADD COLUMN kind TEXT NOT NULL DEFAULT 'notable'"
-                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                    throw Self.unavailable(db)
-                }
+            if try !Self.columns(of: "places", db).contains("kind") {
+                try db.execute("ALTER TABLE places ADD COLUMN kind TEXT NOT NULL DEFAULT 'notable'")
             }
             let statements = [
                 "UPDATE samples SET subject_id = device_id WHERE subject_id IS NULL OR subject_id = ''",
@@ -951,55 +757,29 @@ actor LocationHistoryStore {
                 "CREATE UNIQUE INDEX IF NOT EXISTS samples_by_subject_fix ON samples (provider, subject_id, timestamp)",
                 "PRAGMA user_version = 2",
             ]
-            for sql in statements {
-                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                    throw Self.unavailable(db)
-                }
-            }
-            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
-                throw Self.unavailable(db)
-            }
+            try statements.forEach(db.execute)
+            try db.execute("COMMIT")
         } catch {
-            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            try? db.execute("ROLLBACK")
             throw error
         }
     }
 
-    private static func columns(of table: String, _ db: OpaquePointer) throws -> Set<String> {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
-        }
-        defer { sqlite3_finalize(statement) }
-        var columns = Set<String>()
-        while sqlite3_step(statement) == SQLITE_ROW {
-            columns.insert(String(cString: sqlite3_column_text(statement, 1)))
-        }
-        return columns
+    private static func columns(of table: String, _ db: WritableSQLite) throws -> Set<String> {
+        Set(try db.rows("PRAGMA table_info(\(table))") { $0.text(1) })
     }
 
-    private func logicalPersonIdentifiers(named name: String, db: OpaquePointer) throws -> [String] {
-        var statement: OpaquePointer?
+    private func logicalPersonIdentifiers(named name: String) throws -> [String] {
         let sql = """
             SELECT DISTINCT provider, subject_id, person_name FROM samples
             WHERE person_name = ? COLLATE NOCASE
-            ORDER BY provider, subject_id
             """
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw Self.unavailable(db)
+        let identifiers = try rows(sql, [.text(name)]) { row -> String? in
+            guard let provider = row.text(0), let subjectID = row.text(1), let personName = row.text(2)
+            else { return nil }
+            return LocationSubjectKey.person(provider: provider, subjectID: subjectID, personName: personName)
         }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, name, -1, SQLITE_TRANSIENT)
-        var identifiers = Set<String>()
-        while sqlite3_step(statement) == SQLITE_ROW {
-            let provider = String(cString: sqlite3_column_text(statement, 0))
-            let subjectID = String(cString: sqlite3_column_text(statement, 1))
-            let personName = String(cString: sqlite3_column_text(statement, 2))
-            identifiers.insert(
-                LocationSubjectKey.person(provider: provider, subjectID: subjectID, personName: personName)
-            )
-        }
-        return identifiers.sorted()
+        return Set(identifiers).sorted()
     }
 
     private func enforceOwnerOnlyPermissions() throws {
@@ -1014,31 +794,52 @@ actor LocationHistoryStore {
         }
     }
 
-    /// The columns `sample(from:)` reads, in its order.
-    private static let sampleColumnList = """
-        provider, subject_id, subject_kind, source_device_id, \
-        device_id, device_name, person_name, is_me, latitude, longitude, \
+    /// The columns `values(of:)` writes and `sample(from:)` reads, in order.
+    private static let sampleColumns = """
+        provider, device_id, device_name, person_name, is_me, latitude, longitude, \
         accuracy, position_type, timestamp
         """
 
-    private static func sample(from statement: OpaquePointer?) -> LocationSample {
-        LocationSample(
-            provider: String(cString: sqlite3_column_text(statement, 0)),
-            subjectID: String(cString: sqlite3_column_text(statement, 1)),
-            subjectKind: String(cString: sqlite3_column_text(statement, 2)),
-            sourceDeviceID: sqlite3_column_type(statement, 3) == SQLITE_NULL
-                ? nil : String(cString: sqlite3_column_text(statement, 3)),
-            deviceID: String(cString: sqlite3_column_text(statement, 4)),
-            deviceName: String(cString: sqlite3_column_text(statement, 5)),
-            personName: String(cString: sqlite3_column_text(statement, 6)),
-            isMe: sqlite3_column_int(statement, 7) == 1,
-            latitude: sqlite3_column_double(statement, 8),
-            longitude: sqlite3_column_double(statement, 9),
-            accuracyMeters: sqlite3_column_type(statement, 10) == SQLITE_NULL
-                ? nil : sqlite3_column_double(statement, 10),
-            positionType: sqlite3_column_type(statement, 11) == SQLITE_NULL
-                ? nil : String(cString: sqlite3_column_text(statement, 11)),
-            timestamp: Date(timeIntervalSince1970: sqlite3_column_double(statement, 12))
+    private static func values(of sample: LocationSample) -> [SQLiteValue] {
+        [
+            .text(sample.provider),
+            .text(sample.deviceID),
+            .text(sample.deviceName),
+            .text(sample.personName),
+            .int(sample.isMe ? 1 : 0),
+            .double(sample.latitude),
+            .double(sample.longitude),
+            sample.accuracyMeters.map(SQLiteValue.double) ?? .null,
+            sample.positionType.map(SQLiteValue.text) ?? .null,
+            .double(sample.timestamp.timeIntervalSince1970),
+        ]
+    }
+
+    private static func sample(from row: SQLiteRow) -> LocationSample? {
+        guard let provider = row.text(0), let deviceID = row.text(1), let deviceName = row.text(2),
+            let personName = row.text(3)
+        else { return nil }
+        return LocationSample(
+            provider: provider,
+            deviceID: deviceID,
+            deviceName: deviceName,
+            personName: personName,
+            isMe: row.bool(4),
+            latitude: row.double(5),
+            longitude: row.double(6),
+            accuracyMeters: row.isNull(7) ? nil : row.double(7),
+            positionType: row.text(8),
+            timestamp: Date(timeIntervalSince1970: row.double(9))
         )
+    }
+
+    /// `subject_id`, `subject_kind` and `source_device_id`. They follow from
+    /// the provider and the device, and only the file spells them out.
+    private static func subject(of sample: LocationSample) -> [SQLiteValue] {
+        [
+            .text(sample.deviceID),
+            .text(LocationSubjectKind.name(provider: sample.provider)),
+            sample.provider == LocationSampleProvider.web ? .text(sample.deviceID) : .null,
+        ]
     }
 }

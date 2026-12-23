@@ -61,7 +61,7 @@ final class LocationHealthMessageTests: XCTestCase {
     /// gap `VisitInference` calls a hole in the record.
     func testTheToolsAndTheWindowShareOneOverdueRule() {
         let running = LocationSamplerStatus(isRunning: true, lastSuccessAt: now.addingTimeInterval(-7_200))
-        let gapMinutes = VisitInference.Rules().maximumGap / 60
+        let gapMinutes = VisitInference.maximumGap / 60
         let onTime = health(sampler: running, lastSampleAgeMinutes: gapMinutes)
         let late = health(sampler: running, lastSampleAgeMinutes: gapMinutes + 1)
         XCTAssertNil(onTime.message)

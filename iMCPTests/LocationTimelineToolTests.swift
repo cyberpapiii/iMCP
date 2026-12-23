@@ -224,7 +224,7 @@ final class LocationTimelineToolTests: XCTestCase {
             try await set(["name": .string(" Home "), "latitude": .double(41.0), "longitude": .double(-74.0)])
         )
         XCTAssertEqual(moved["name"] as? String, "Home")
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.map(\.name).sorted(), ["Home", "Office"])
         XCTAssertEqual(places.first { $0.name == "Home" }?.latitude, 41.0)
 
@@ -243,7 +243,7 @@ final class LocationTimelineToolTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? LocationHistoryError, .invalidRequest("A place needs a name."))
         }
-        let after = try await store.places()
+        let after = try await store.places(includePeople: true)
         XCTAssertEqual(after.map(\.name).sorted(), ["Home", "Office"])
     }
 
@@ -258,7 +258,7 @@ final class LocationTimelineToolTests: XCTestCase {
 
         let first = try object(try await delete(["name": .string("juniper's")]))
         XCTAssertEqual(first["deleted"] as? Bool, true)
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertTrue(places.isEmpty)
 
         let second = try object(try await delete(["name": .string("juniper's")]))
@@ -355,8 +355,6 @@ extension LocationTimelineToolTests {
     private func friendSample(minutesAgo: Double) -> LocationSample {
         LocationSample(
             provider: LocationSampleProvider.people,
-            subjectID: "friend_abc",
-            subjectKind: LocationSubjectKind.person,
             deviceID: "friend_abc",
             deviceName: "Find My People",
             personName: "Alex",

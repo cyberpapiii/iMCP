@@ -8,16 +8,16 @@ struct LocationMapView: View, Equatable {
     let latest: LocationWindowModel.LatestFix?
     let latestTitle: String?
     let selectedItemID: String?
+    let mode: MapMode
 
     @State private var position: MapCameraPosition = .automatic
-    @AppStorage(PreferenceKey.locationMapMode) private var mode = MapMode.route
     /// Where the map is looking, so the heat layers redraw as it moves.
     @State private var camera: MapCamera?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated static func == (lhs: LocationMapView, rhs: LocationMapView) -> Bool {
         lhs.scene == rhs.scene && lhs.latest == rhs.latest && lhs.latestTitle == rhs.latestTitle
-            && lhs.selectedItemID == rhs.selectedItemID
+            && lhs.selectedItemID == rhs.selectedItemID && lhs.mode == rhs.mode
     }
 
     var body: some View {
@@ -68,8 +68,13 @@ struct LocationMapView: View, Equatable {
             baseMap
                 .overlay {
                     if mode == .heat, let scene {
-                        HeatLayer(proxy: proxy, points: scene.heatPoints, paths: scene.heatPaths, camera: camera)
-                            .transition(.opacity)
+                        HeatLayer(
+                            proxy: proxy,
+                            points: scene.track.heatPoints,
+                            paths: scene.track.heatPaths,
+                            camera: camera
+                        )
+                        .transition(.opacity)
                     }
                 }
                 .motion(.surface, value: mode)
@@ -86,8 +91,8 @@ struct LocationMapView: View, Equatable {
                 if mode == .route {
                     // A dark casing under the whole track first, so the colour
                     // reads over any street, light or dark.
-                    ForEach(scene.colourRuns.indices, id: \.self) { index in
-                        MapPolyline(coordinates: scene.colourRuns[index].points)
+                    ForEach(scene.track.colourRuns.indices, id: \.self) { index in
+                        MapPolyline(coordinates: scene.track.colourRuns[index].points)
                             .stroke(
                                 .black.opacity(0.45),
                                 style: StrokeStyle(
@@ -97,10 +102,10 @@ struct LocationMapView: View, Equatable {
                                 )
                             )
                     }
-                    ForEach(scene.colourRuns.indices, id: \.self) { index in
-                        MapPolyline(coordinates: scene.colourRuns[index].points)
+                    ForEach(scene.track.colourRuns.indices, id: \.self) { index in
+                        MapPolyline(coordinates: scene.track.colourRuns[index].points)
                             .stroke(
-                                TrackRamp.colour(at: scene.colourRuns[index].progress),
+                                TrackRamp.colour(at: scene.track.colourRuns[index].progress),
                                 style: StrokeStyle(
                                     lineWidth: DesignTokens.Size.trackLineWidth,
                                     lineCap: .round,
@@ -133,8 +138,8 @@ struct LocationMapView: View, Equatable {
                 }
                 // Steps taken by air: a dashed arc, with a plane on it facing
                 // the way it flew.
-                ForEach(scene.flights.indices, id: \.self) { index in
-                    let arc = scene.flights[index].points
+                ForEach(scene.track.flights.indices, id: \.self) { index in
+                    let arc = scene.track.flights[index].points
                     MapPolyline(coordinates: arc)
                         .stroke(
                             Color.primary.opacity(0.7),
@@ -159,7 +164,7 @@ struct LocationMapView: View, Equatable {
                     // nothing stopped there in this period. A stop there is
                     // drawn with the same name, and two marks a few metres
                     // apart read as a mistake.
-                    if !scene.stops.contains(where: { $0.title == place.name }) {
+                    if !scene.stops.contains(where: { $0.placeID == place.id }) {
                         Annotation(place.name, coordinate: centre, anchor: .center) {
                             Circle()
                                 .fill(colour)
@@ -492,7 +497,7 @@ enum HeatField {
 private struct HeatLayer: View {
     let proxy: MapProxy
     let points: [LocationTimelineItems.HeatPoint]
-    let paths: [LocationTimelineItems.Segment]
+    let paths: [TrackSegment]
     /// Not read: a new camera is what makes the layers redraw.
     let camera: MapCamera?
 

@@ -44,22 +44,20 @@ func wholeMeters(_ meters: Double) -> Int {
     Int(meters.rounded())
 }
 
-/// What the tools say about one point: the named place it is in, or else
-/// the closest named place, the street address, and the venues around it.
+/// What the tools say about one point: its named places, and where it is in
+/// none, the street address and the venues around it.
 struct PointDescription: Sendable {
-    let place: NamedPlace?
-    let nearestPlace: NamedPlace?
-    let nearestPlaceMeters: Double?
+    let match: PlaceMatch
     /// Only looked up when there is no named place.
     let address: String?
     let venues: [NearbyVenue]?
 
     var label: String {
         StayName.label(
-            place: place?.name,
+            place: match.place?.name,
             nearAddress: address,
-            nearPlace: nearestPlace?.name,
-            nearPlaceMeters: nearestPlaceMeters
+            nearPlace: match.nearest?.place.name,
+            nearPlaceMeters: match.nearest?.meters
         )
     }
 }
@@ -82,51 +80,10 @@ struct PointDescriber {
         self.venueLookup = venueLookup
     }
 
-    /// A point matched against `places` here.
-    mutating func describe(latitude: Double, longitude: Double, places: [NamedPlace]) async -> PointDescription {
-        let place = VisitInference.place(containing: latitude, longitude: longitude, in: places)
-        let nearest =
-            place == nil ? VisitInference.nearestPlace(to: latitude, longitude: longitude, in: places) : nil
-        return await describe(
-            latitude: latitude,
-            longitude: longitude,
-            place: place,
-            nearestPlace: nearest?.place,
-            nearestPlaceMeters: nearest?.meters
-        )
-    }
-
-    /// A visit, whose places `VisitInference` already matched.
-    mutating func describe(_ visit: Visit) async -> PointDescription {
-        await describe(
-            latitude: visit.latitude,
-            longitude: visit.longitude,
-            place: visit.place,
-            nearestPlace: visit.nearestPlace,
-            nearestPlaceMeters: visit.nearestPlaceMeters
-        )
-    }
-
-    private mutating func describe(
-        latitude: Double,
-        longitude: Double,
-        place: NamedPlace?,
-        nearestPlace: NamedPlace?,
-        nearestPlaceMeters: Double?
-    ) async -> PointDescription {
-        guard place == nil else {
-            return PointDescription(
-                place: place,
-                nearestPlace: nil,
-                nearestPlaceMeters: nil,
-                address: nil,
-                venues: nil
-            )
-        }
+    mutating func describe(latitude: Double, longitude: Double, match: PlaceMatch) async -> PointDescription {
+        guard match.place == nil else { return PointDescription(match: match, address: nil, venues: nil) }
         return PointDescription(
-            place: nil,
-            nearestPlace: nearestPlace,
-            nearestPlaceMeters: nearestPlaceMeters,
+            match: match,
             address: await address(latitude: latitude, longitude: longitude),
             venues: await venueLookup.venues(latitude: latitude, longitude: longitude)
         )
