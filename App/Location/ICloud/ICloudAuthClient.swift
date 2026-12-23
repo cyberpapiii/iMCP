@@ -157,15 +157,9 @@ extension ICloudCredentials {
         guard let dsid, let webservices, let account = try? ICloudAccount(dsid: dsid, webservices: webservices)
         else { return nil }
         // Endpoints without the jar that authenticates against them are worse
-        // than nothing: Apple answers 450 and the user is told to sign in again.
-        guard let cookies, !cookies.isEmpty else { return nil }
-        // An all-expired jar replays as empty: `restoreCookies` drops
-        // `expiresAt <= now`, so counting it live only delays the refresh
-        // until the first Find My 450. Session cookies without expiry count.
-        let hasLive = cookies.contains { cookie in
-            cookie.expiresAt.map { $0 > moment } ?? true
-        }
-        guard hasLive else { return nil }
+        // than nothing: Apple answers 450 and the user is told to sign in
+        // again. An all-expired jar replays as empty, so it counts as none.
+        guard let cookies, cookies.contains(where: { !$0.isExpired(asOf: moment) }) else { return nil }
         return account
     }
 }
@@ -360,15 +354,15 @@ enum ICloudAuthError: Swift.Error, ClientFacingError, Equatable {
 /// two of its steps come from the user at unpredictable times: the password,
 /// then minutes later the verification code.
 ///
-    /// What a recovery's caller does as a password rung begins.
-    typealias WillSignIn = @Sendable () async -> Void
-
 /// The password is used to derive the SRP proof and is then written to the
 /// same data-protection Keychain item as Apple's tokens, so that when Apple
 /// throws the session away (which it does, on its own schedule, regardless of
 /// cookie expiry) `reauthenticate()` can sign in again without a person. The
 /// stored trust token is what lets that sign-in skip the second factor.
 actor ICloudAuthClient {
+    /// What a recovery's caller does as a password rung begins.
+    typealias WillSignIn = @Sendable () async -> Void
+
     private let transport: ICloudHTTPTransport
     private let storage: ICloudCredentialStorage
     private let webAuthorizer: FindMyWebAuthorizing
@@ -999,7 +993,7 @@ actor ICloudAuthClient {
     private func writeLiveJar(endingRecoveryEpisode: Bool, disarmingPasswordGuard: Bool) async -> Bool {
         guard signInAccountName == nil else { return false }
         let generation = authenticationGeneration
-        let current = Self.storedCookies(transport.allCookies())
+        let current = transport.allCookies().compactMap(ICloudStoredCookie.init)
         let sessionToken = state.sessionToken
         let trustToken = state.trustToken
         let clientID = clientID
@@ -1025,7 +1019,7 @@ actor ICloudAuthClient {
                 if let trustToken { updated.trustToken = trustToken }
                 if updated.clientID == nil || clientIDChanged { updated.clientID = clientID }
                 updated.updatedAt = moment
-                return Self.withLegacyWebAuthFields(updated)
+                return updated
             }
         } catch {
             if error == .couldNotStoreSession {
@@ -1046,21 +1040,6 @@ actor ICloudAuthClient {
         loaded = saved
         Self.log.notice("iCloud session snapshot changed (\(current.count, privacy: .public) cookies); persisted=true")
         return true
-    }
-
-    private static func storedCookies(_ cookies: [HTTPCookie]) -> [ICloudStoredCookie] {
-        cookies.compactMap {
-            // This response-local marker can outlive the repaired account in a
-            // cookie jar. Persisting it would make every future launch look gated.
-            guard $0.name != ICloudCookie.accountRepair else { return nil }
-            return ICloudStoredCookie(
-                name: $0.name,
-                value: $0.value,
-                domain: $0.domain,
-                path: $0.path,
-                expiresAt: $0.expiresDate
-            )
-        }
     }
 
     func signOut() async throws {
@@ -1467,16 +1446,6 @@ actor ICloudAuthClient {
 
     // MARK: - The stored record
 
-    /// The legacy web-auth value fields, kept in step with the jar for a
-    /// downgrade to read. Every record written goes through here.
-    private static func withLegacyWebAuthFields(_ record: ICloudCredentials) -> ICloudCredentials {
-        var record = record
-        record.webAuthToken =
-            record.cookies?.first { $0.name == ICloudCookie.webAuthToken }?.value ?? record.webAuthToken
-        record.webAuthUser = record.cookies?.first { $0.name == ICloudCookie.webAuthUser }?.value ?? record.webAuthUser
-        return record
-    }
-
     /// Arms the guard on the stored record, immediately before the
     /// password-bearing call it guards. Every unattended password goes out
     /// through here, Find My's own page and a full sign-in alike. The record
@@ -1491,16 +1460,16 @@ actor ICloudAuthClient {
             }
             if PasswordAttemptGuard.isArmed(record) { throw .automaticReauthenticationRecentlyAttempted }
             PasswordAttemptGuard.arm(&record, at: moment)
-            return Self.withLegacyWebAuthFields(record)
+            return record
         }
         try requireCurrent(generation)
         loaded = armed
     }
 
     /// Saves the session an account login or validation just proved. With an
-    /// account, the record is rebuilt from this session; without one (a
-    /// repair gate that named no endpoints), the stored record is updated in
-    /// place so its endpoints survive. The record it replaces is read and the
+    /// account, what this session did not bring is dropped from the stored
+    /// record; without one (a repair gate that named no endpoints), it
+    /// survives, the endpoints included. The record it replaces is read and the
     /// new one saved in one Keychain call, so no other write lands between.
     private func persist(
         sessionToken: String,
@@ -1510,9 +1479,8 @@ actor ICloudAuthClient {
         generation: UInt
     ) async throws {
         try requireCurrent(generation)
-        if account != nil, currentAccountName() == nil { return }
-        let jar = Self.storedCookies(cookies)
-        let accountName = currentAccountName()
+        guard let accountName = currentAccountName() else { return }
+        let jar = cookies.compactMap(ICloudStoredCookie.init)
         let authState = state
         let password = pendingPassword
         let clientID = clientID
@@ -1531,56 +1499,41 @@ actor ICloudAuthClient {
                 if password == nil { throw ICloudAuthError.credentialsUnreadable }
                 previous = nil
             }
-            var record: ICloudCredentials
+            var record =
+                previous
+                ?? ICloudCredentials(
+                    accountName: accountName,
+                    accountCountry: "",
+                    sessionToken: sessionToken,
+                    trustedAt: moment
+                )
+            record.accountName = accountName
+            record.sessionToken = sessionToken
+            record.password = password ?? record.password
+            record.clientID = clientID
+            record.lastAutomaticReauthenticationAt = record.lastAutomaticReauthenticationAt ?? loadedGuard
+            record.lastUnattendedPasswordAt = record.lastUnattendedPasswordAt ?? loadedPasswordSentAt
             if let account {
-                guard let accountName else { return nil }
                 // `trustedAt` marks the trust token's birth, not the last refresh. It
                 // is diagnostic only; Apple, not a local age guess, decides
                 // validity. A new trust token (a fresh 2FA sign-in, or Apple
                 // rotating it) is a new birth.
-                let previousTrustedAt = previous.flatMap { $0.trustToken == authState.trustToken ? $0.trustedAt : nil }
-                record = ICloudCredentials(
-                    accountName: accountName,
-                    accountCountry: authState.accountCountry ?? "",
-                    sessionToken: sessionToken,
-                    trustToken: authState.trustToken,
-                    webAuthToken: nil,
-                    webAuthUser: nil,
-                    trustedAt: previousTrustedAt ?? moment,
-                    dsid: account.dsid,
-                    webservices: account.webservices,
-                    cookies: jar,
-                    password: password ?? previous?.password,
-                    clientID: clientID,
-                    lastAutomaticReauthenticationAt: previous?.lastAutomaticReauthenticationAt ?? loadedGuard,
-                    lastUnattendedPasswordAt: previous?.lastUnattendedPasswordAt ?? loadedPasswordSentAt
-                )
+                if record.trustToken != authState.trustToken { record.trustedAt = moment }
+                record.accountCountry = authState.accountCountry ?? ""
+                record.trustToken = authState.trustToken
+                record.dsid = account.dsid
+                record.webservices = account.webservices
+                record.cookies = jar
+                record.webAuthToken = nil
+                record.webAuthUser = nil
             } else {
-                guard let accountName = accountName ?? previous?.accountName else { return nil }
-                record =
-                    previous
-                    ?? ICloudCredentials(
-                        accountName: accountName,
-                        accountCountry: authState.accountCountry ?? "",
-                        sessionToken: sessionToken,
-                        trustToken: authState.trustToken,
-                        webAuthToken: nil,
-                        webAuthUser: nil,
-                        trustedAt: moment
-                    )
-                record.accountName = accountName
                 record.accountCountry = authState.accountCountry ?? record.accountCountry
-                record.sessionToken = sessionToken
                 record.trustToken = authState.trustToken ?? record.trustToken
                 if !jar.isEmpty { record.cookies = jar }
-                record.password = password ?? record.password
-                record.clientID = clientID
-                record.lastAutomaticReauthenticationAt = record.lastAutomaticReauthenticationAt ?? loadedGuard
-                record.lastUnattendedPasswordAt = record.lastUnattendedPasswordAt ?? loadedPasswordSentAt
             }
             record.updatedAt = moment
             record.accountRepairPending = accountRepairPending
-            return Self.withLegacyWebAuthFields(record)
+            return record
         }
         guard let saved else { return }
         // Sign-out or a new sign-in ran while the Keychain answered; the
@@ -1601,57 +1554,11 @@ actor ICloudAuthClient {
 
     private func hydrate(from credentials: ICloudCredentials) {
         adoptClientID(from: credentials)
-        restoreCookies(from: credentials)
+        transport.install(credentials.liveCookies(asOf: now()))
         state.sessionToken = credentials.sessionToken
         state.trustToken = credentials.trustToken
         state.accountCountry = credentials.accountCountry
         loaded = credentials
-    }
-
-    private func restoreCookies(from credentials: ICloudCredentials) {
-        var cookies: [HTTPCookie] = []
-        let moment = now()
-        for stored in credentials.cookies ?? [] {
-            // An expired cookie is not worth replaying, and sending one can make
-            // Apple reject the whole jar rather than just ignore that entry.
-            if let expiresAt = stored.expiresAt, expiresAt <= moment { continue }
-            // Every cookie Apple sets here is Secure, and the stored form
-            // does not record the flag. Without it a restored cookie
-            // could be sent over plain HTTP.
-            var properties: [HTTPCookiePropertyKey: Any] = [
-                .name: stored.name,
-                .value: stored.value,
-                .domain: stored.domain,
-                .path: stored.path,
-                .secure: "TRUE",
-            ]
-            properties[.expires] = stored.expiresAt
-            guard let cookie = HTTPCookie(properties: properties) else { continue }
-            cookies.append(cookie)
-        }
-
-        if cookies.isEmpty {
-            // Credentials written before the whole jar was kept. Enough to
-            // validate the saved session, which writes the full jar next time.
-            for (name, value) in [
-                (ICloudCookie.webAuthToken, credentials.webAuthToken),
-                (ICloudCookie.webAuthUser, credentials.webAuthUser),
-            ] {
-                guard let value else { continue }
-                guard
-                    let cookie = HTTPCookie(properties: [
-                        .name: name,
-                        .value: value,
-                        .domain: ".icloud.com",
-                        .path: "/",
-                        .secure: "TRUE",
-                    ])
-                else { continue }
-                cookies.append(cookie)
-            }
-        }
-
-        transport.install(cookies)
     }
 
     // MARK: - Requests
