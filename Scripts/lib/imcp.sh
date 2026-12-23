@@ -19,13 +19,16 @@ FIND_MY_PEOPLE_ARTIFACTS="${IMCP_ROOT_DIR}/Scripts/find_my_people_artifacts.py"
 # so a local loop compiles once. Debug signs with the development identity and
 # an automatically managed profile, which is what puts the keychain access
 # group in the signature; the profile is minted on demand, so provisioning
-# updates have to be allowed.
+# updates have to be allowed. Xcode's default coverage recording is off: an
+# installed CLI built with it writes a default.profraw into whatever folder an
+# MCP client starts it in.
 DERIVED_DATA_PATH="${IMCP_DERIVED_DATA_PATH:-${IMCP_ROOT_DIR}/.build/DerivedData}"
 IMCP_XCODEBUILD_DEBUG=(
   -configuration Debug
   -destination "platform=macOS"
   -derivedDataPath "${DERIVED_DATA_PATH}"
   -allowProvisioningUpdates
+  CLANG_COVERAGE_MAPPING=NO
 )
 
 # Debug and Release builds have different bundle ids, so it is read from the
