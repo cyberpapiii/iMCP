@@ -66,9 +66,6 @@ enum ClientKeyStore {
             if FileManager.default.fileExists(atPath: url.path) {
                 return loadSigningKeyFromFile(at: url)
             }
-            // Carry the existing key over rather than generating a new one: the
-            // app pairs by public-key fingerprint, and a new key arrives as an
-            // unknown client that has to be paired again.
             if carriesOverKeychainKey {
                 switch readKeychainData(keychain) {
                 case .unreadable:
