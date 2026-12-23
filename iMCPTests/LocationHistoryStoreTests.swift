@@ -100,7 +100,8 @@ final class LocationHistoryStoreTests: XCTestCase {
 
         let rows = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
-            to: Date(timeIntervalSince1970: 2_000_000_000)
+            to: Date(timeIntervalSince1970: 2_000_000_000),
+            includePeople: false
         )
         XCTAssertEqual(rows, [fix])
     }
@@ -109,9 +110,6 @@ final class LocationHistoryStoreTests: XCTestCase {
         let original = sample(secondsFromNow: 0)
         let renamed = LocationSample(
             provider: original.provider,
-            subjectID: original.subjectID,
-            subjectKind: original.subjectKind,
-            sourceDeviceID: original.sourceDeviceID,
             deviceID: original.deviceID,
             deviceName: "Rob's New iPhone",
             personName: "Robert",
@@ -132,7 +130,8 @@ final class LocationHistoryStoreTests: XCTestCase {
 
         let rows = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
-            to: Date(timeIntervalSince1970: 2_000_000_000)
+            to: Date(timeIntervalSince1970: 2_000_000_000),
+            includePeople: false
         )
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].deviceName, "Rob's New iPhone")
@@ -151,7 +150,8 @@ final class LocationHistoryStoreTests: XCTestCase {
         let thinned = try await store.samples(
             from: Date(timeIntervalSince1970: 1_700_000_000),
             to: Date(timeIntervalSince1970: 1_700_001_000),
-            everySeconds: 300
+            everySeconds: 300,
+            includePeople: false
         )
         // Buckets are absolute, not relative to the first sample, so ten
         // minutes of one-minute samples land in three of them.
@@ -165,7 +165,8 @@ final class LocationHistoryStoreTests: XCTestCase {
         let rows = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
             to: Date(timeIntervalSince1970: 2_000_000_000),
-            limit: 2
+            limit: 2,
+            includePeople: false
         )
 
         XCTAssertEqual(rows, Array(samples.suffix(2)))
@@ -186,7 +187,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             radiusMeters: 200,
             source: "manual"
         )
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.count, 1)
         XCTAssertEqual(places.first?.latitude, 41.0)
         XCTAssertEqual(places.first?.radiusMeters, 200)
@@ -227,7 +228,7 @@ final class LocationHistoryStoreTests: XCTestCase {
                 guard case .invalidRequest = error else { return XCTFail("\(error)") }
             }
         }
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertTrue(places.isEmpty)
     }
 
@@ -254,7 +255,7 @@ final class LocationHistoryStoreTests: XCTestCase {
         } catch let error as LocationHistoryError {
             guard case .invalidRequest = error else { return XCTFail("\(error)") }
         }
-        let names = try await store.places().map(\.name)
+        let names = try await store.places(includePeople: true).map(\.name)
         XCTAssertEqual(names, ["Home", "Office"])
     }
 
@@ -287,7 +288,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             longitude: -73.9,
             accuracyMeters: 10,
             positionType: "GPS",
-            timestamp: now.addingTimeInterval(-(LocationHistoryStore.retention + 86_400))
+            timestamp: now.addingTimeInterval(-(LocationPolicy.retention + 86_400))
         )
         let kept = LocationSample(
             deviceID: "phone",
@@ -304,7 +305,8 @@ final class LocationHistoryStoreTests: XCTestCase {
 
         let rows = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
-            to: Date(timeIntervalSince1970: 2_000_000_000)
+            to: Date(timeIntervalSince1970: 2_000_000_000),
+            includePeople: false
         )
         XCTAssertEqual(rows, [kept])
     }
@@ -440,8 +442,6 @@ final class LocationHistoryStoreTests: XCTestCase {
         let timestamp = Date(timeIntervalSince1970: 1_700_000_123)
         let first = LocationSample(
             provider: LocationSampleProvider.people,
-            subjectID: "friend_first",
-            subjectKind: LocationSubjectKind.person,
             deviceID: "friend_first",
             deviceName: "Find My People",
             personName: "Alex",
@@ -454,8 +454,6 @@ final class LocationHistoryStoreTests: XCTestCase {
         )
         let renamed = LocationSample(
             provider: LocationSampleProvider.people,
-            subjectID: "friend_first",
-            subjectKind: LocationSubjectKind.person,
             deviceID: "friend_first",
             deviceName: "Find My People",
             personName: "Alexandra",
@@ -468,8 +466,6 @@ final class LocationHistoryStoreTests: XCTestCase {
         )
         let duplicateName = LocationSample(
             provider: LocationSampleProvider.people,
-            subjectID: "friend_second",
-            subjectKind: LocationSubjectKind.person,
             deviceID: "friend_second",
             deviceName: "Find My People",
             personName: "Alex",
@@ -486,7 +482,8 @@ final class LocationHistoryStoreTests: XCTestCase {
         XCTAssertEqual(written, 4)
         let hidden = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
-            to: Date(timeIntervalSince1970: 2_000_000_000)
+            to: Date(timeIntervalSince1970: 2_000_000_000),
+            includePeople: false
         )
         XCTAssertEqual(hidden, [web])
 
@@ -497,7 +494,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             includePeople: true
         )
         XCTAssertEqual(stable.map(\.personName), ["Alex", "Alexandra"])
-        XCTAssertEqual(Set(stable.map(\.subjectID)), ["friend_first"])
+        XCTAssertEqual(Set(stable.map(\.deviceID)), ["friend_first"])
 
         do {
             _ = try await store.samples(
@@ -538,7 +535,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             includePeople: true
         )
         XCTAssertEqual(remaining, [web])
-        let retainedPlaces = try await store.places()
+        let retainedPlaces = try await store.places(includePeople: true)
         XCTAssertEqual(retainedPlaces.count, 2)
     }
 
@@ -560,8 +557,6 @@ final class LocationHistoryStoreTests: XCTestCase {
         _ = try await store.record([
             LocationSample(
                 provider: LocationSampleProvider.people,
-                subjectID: "friend_rob",
-                subjectKind: LocationSubjectKind.person,
                 deviceID: "friend_rob",
                 deviceName: "Find My People",
                 personName: "Rob",
@@ -623,12 +618,15 @@ final class LocationHistoryStoreTests: XCTestCase {
         )
         let migrated = try await store.samples(
             from: Date(timeIntervalSince1970: 0),
-            to: Date(timeIntervalSince1970: 2_000_000_000)
+            to: Date(timeIntervalSince1970: 2_000_000_000),
+            includePeople: false
         )
         XCTAssertEqual(migrated.count, 1)
         XCTAssertEqual(migrated[0].provider, LocationSampleProvider.web)
-        XCTAssertEqual(migrated[0].subjectID, "legacy-phone")
-        XCTAssertEqual(migrated[0].sourceDeviceID, "legacy-phone")
+        XCTAssertEqual(
+            try rawRows("SELECT subject_id, subject_kind, source_device_id FROM samples", at: url),
+            ["subject_id='legacy-phone' subject_kind='device' source_device_id='legacy-phone'"]
+        )
     }
 
     /// What reaches the file, column by column, storage class included. The
@@ -724,10 +722,10 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     /// The store's file read by SQLite alone, each value as an SQL literal.
-    private func rawRows(_ sql: String) throws -> [String] {
+    private func rawRows(_ sql: String, at url: URL? = nil) throws -> [String] {
         var db: OpaquePointer?
-        let path = directory.appendingPathComponent("history.sqlite").path
-        XCTAssertEqual(sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        let url = url ?? directory.appendingPathComponent("history.sqlite")
+        XCTAssertEqual(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
         defer { sqlite3_close(db) }
         var statement: OpaquePointer?
         XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK, sql)
@@ -787,7 +785,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             includePeople: true
         )
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].subjectID, fix.identifier)
+        XCTAssertEqual(rows[0].deviceID, fix.identifier)
         XCTAssertEqual(rows[0].timestamp, fix.timestamp)
     }
 
@@ -1060,8 +1058,6 @@ extension LocationHistoryStoreTests {
         )
         let friend = LocationSample(
             provider: LocationSampleProvider.people,
-            subjectID: "friend_x",
-            subjectKind: LocationSubjectKind.person,
             deviceID: "friend_x",
             deviceName: "Find My People",
             personName: "Alex",
@@ -1121,7 +1117,7 @@ extension LocationHistoryStoreTests {
 
         XCTAssertTrue(deleted)
         XCTAssertFalse(again, "nothing left to delete")
-        let names = try await store.places().map(\.name)
+        let names = try await store.places(includePeople: true).map(\.name)
         XCTAssertEqual(names, ["Work"])
         let after = await store.revision
         XCTAssertEqual(after, before + 1, "a delete that found nothing is not a change")
@@ -1162,7 +1158,7 @@ extension LocationHistoryStoreTests {
                 .invalidRequest("A place named \"work\" already exists. Choose another name.")
             )
         }
-        let names = try await store.places().map(\.name)
+        let names = try await store.places(includePeople: true).map(\.name)
         XCTAssertEqual(names, ["Cottage", "Work"])
     }
 }
@@ -1180,7 +1176,7 @@ final class NamedPlaceKindTests: XCTestCase {
             source: "manual",
             kind: NamedPlaceKind.label
         )
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.map(\.name), ["Corner Deli", "Home"])
         XCTAssertEqual(places.map(\.kind), [NamedPlaceKind.label, NamedPlaceKind.notable])
         XCTAssertEqual(places.filter(\.isNotable).map(\.name), ["Home"])
@@ -1193,7 +1189,7 @@ final class NamedPlaceKindTests: XCTestCase {
             source: "manual",
             kind: NamedPlaceKind.notable
         )
-        let promoted = try await store.places()
+        let promoted = try await store.places(includePeople: true)
         XCTAssertEqual(promoted.filter(\.isNotable).count, 2)
     }
 }

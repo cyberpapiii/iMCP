@@ -193,7 +193,7 @@ extension LocationWindowModelTests {
             radiusMeters: 140
         )
 
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.count, 1)
         XCTAssertEqual(places[0].id, original.id)
         XCTAssertEqual(places[0].name, "My Home")
@@ -610,7 +610,7 @@ extension LocationWindowModelTests {
         model.sheet = .naming(visit)
         await model.name(visit, as: "Work", radiusMeters: 90, kind: NamedPlaceKind.label)
 
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.count, 1, "A rename never adds a second place")
         XCTAssertEqual(places[0].id, searched.id)
         XCTAssertEqual(places[0].name, "Work")

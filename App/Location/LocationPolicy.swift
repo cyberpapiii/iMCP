@@ -2,8 +2,7 @@ import Foundation
 
 /// The Location numbers more than one place reads: the tools, their schemas
 /// and descriptions, the sampler, the visit rules, the readiness gate, and
-/// the window. Clustering rules that only `VisitInference` reads live in
-/// `VisitInference.Rules`.
+/// the window. Clustering rules that only `VisitInference` reads live there.
 enum LocationPolicy {
     /// How often the sampler records. Long enough to bound phone battery and
     /// network cost, short enough that a visit of any consequence lands more
@@ -29,6 +28,11 @@ enum LocationPolicy {
     /// The shortest stay that counts as a visit unless a caller asks otherwise.
     static let defaultDwell: TimeInterval = 10 * 60
     static var defaultDwellMinutes: Int { Int(defaultDwell / 60) }
+
+    /// How long a recorded fix is kept. Apple exposes no history of its own,
+    /// so iMCP's file is the only record; it still has to stop growing.
+    static let retentionDays = 90
+    static let retention = Lookback.seconds(days: retentionDays)
 
     /// The most samples one read takes into memory.
     static let historyReadCap = 20_000

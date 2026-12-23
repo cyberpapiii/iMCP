@@ -291,7 +291,7 @@ extension HistorySample {
             horizontalAccuracyMeters: roundedMeters(sample.accuracyMeters),
             positionType: sample.positionType,
             provider: isPeople ? sample.provider : nil,
-            subjectIdentifier: isPeople ? sample.subjectID : nil
+            subjectIdentifier: isPeople ? sample.deviceID : nil
         )
     }
 }
@@ -333,7 +333,7 @@ extension VisitReport {
             durationMinutes: Int(visit.observedDuration / 60),
             sampleCount: visit.samples.count,
             provider: isPeople ? LocationSampleProvider.people : nil,
-            subjectIdentifier: isPeople ? first?.subjectID : nil
+            subjectIdentifier: isPeople ? first?.deviceID : nil
         )
     }
 }

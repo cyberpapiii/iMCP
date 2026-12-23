@@ -162,8 +162,6 @@ final class LocationPeopleToolTests: XCTestCase {
             ),
             LocationSample(
                 provider: LocationSampleProvider.people,
-                subjectID: friendID,
-                subjectKind: LocationSubjectKind.person,
                 deviceID: friendID,
                 deviceName: "Find My People",
                 personName: "Robin",
@@ -332,8 +330,6 @@ final class LocationPeopleToolTests: XCTestCase {
             ),
             LocationSample(
                 provider: LocationSampleProvider.people,
-                subjectID: "friend_hidden",
-                subjectKind: LocationSubjectKind.person,
                 deviceID: "friend_hidden",
                 deviceName: "Find My People",
                 personName: "Hidden Friend",
@@ -433,8 +429,6 @@ final class LocationPeopleToolTests: XCTestCase {
             samples.append(
                 LocationSample(
                     provider: LocationSampleProvider.people,
-                    subjectID: friendID,
-                    subjectKind: LocationSubjectKind.person,
                     deviceID: friendID,
                     deviceName: "Find My People",
                     personName: "Friend",
