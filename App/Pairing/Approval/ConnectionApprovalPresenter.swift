@@ -126,9 +126,9 @@ final class ConnectionApprovalPresenter {
         }
         active = nil
         if case .approved(let pair, let access) = given {
-            let pairs = pair && request.verifiedFingerprint != nil
-            answer(request.connectionID, .approved(pair: pairs, access: access))
-            if pairs { awaitingPairing = request.verifiedFingerprint }
+            let pairing = pair ? request.pairableFingerprint : nil
+            answer(request.connectionID, .approved(pair: pairing != nil, access: access))
+            if let pairing { awaitingPairing = pairing }
         } else {
             answer(request.connectionID, .denied)
         }

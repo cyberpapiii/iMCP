@@ -449,8 +449,8 @@ actor ServerNetworkManager {
             guard case .approved(let pair, let access) = answer else { return false }
             if !request.policyUnavailable { connections[id]?.access = access }
             // The person's decision stands even if the connection closed
-            // while it was on its way. Only a key the preamble verified is paired.
-            pairing = pair && !request.policyUnavailable ? request.verifiedFingerprint.map { ($0, .approval) } : nil
+            // while it was on its way.
+            pairing = pair ? request.pairableFingerprint.map { ($0, .approval) } : nil
         }
 
         if let pairing {

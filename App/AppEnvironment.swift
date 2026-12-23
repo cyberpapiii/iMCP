@@ -76,7 +76,6 @@ final class AppEnvironment {
     let toolChoices: @MainActor () -> [ToolChoice]
     let appStatus: AppStatusModel
     let connectClient: SingleWindowPresenter<ConnectClientWindowController>
-    let iCloudSignIn: ICloudSignInPresenter
     /// One controller and one model live for the whole process, so the
     /// window keeps its frame and its address cache; the history itself is
     /// re-read each time it opens.
@@ -129,7 +128,6 @@ final class AppEnvironment {
             )
         }
         let iCloudSignIn = ICloudSignInPresenter(session: iCloud, activation: host.activation)
-        self.iCloudSignIn = iCloudSignIn
         locationWindow = SingleWindowPresenter(activation: host.activation) {
             LocationWindowController(model: LocationWindowModel.live())
         }

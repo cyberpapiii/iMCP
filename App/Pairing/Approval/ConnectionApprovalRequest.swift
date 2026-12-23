@@ -19,8 +19,12 @@ struct ConnectionApprovalRequest: Equatable, Sendable {
     let connectionID: UUID
     /// Already passed through `ServerNetworkManager.sanitizedClientName`.
     let clientName: String
-    /// The key the auth preamble verified. Only a verified key can be paired.
+    /// The key the auth preamble verified.
     var verifiedFingerprint: String? = nil
     var policyUnavailable = false
     var choices: [ToolChoice] = []
+
+    /// The key an approval may save. Nil without a verified key, and when the
+    /// saved access could not be read: pairing then would overwrite it.
+    var pairableFingerprint: String? { policyUnavailable ? nil : verifiedFingerprint }
 }

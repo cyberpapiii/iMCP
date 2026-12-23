@@ -161,7 +161,7 @@ struct ConnectionApprovalView: View {
                     .id(prompt.request.connectionID).disabled(prompt.phase != .asking)
             }
 
-            if prompt.request.verifiedFingerprint != nil && !prompt.request.policyUnavailable {
+            if prompt.request.pairableFingerprint != nil {
                 Toggle("Always allow this client (pair)", isOn: $model.pairOnApprove)
                     .font(DesignTokens.Typography.detail)
                     .disabled(prompt.phase != .asking)
