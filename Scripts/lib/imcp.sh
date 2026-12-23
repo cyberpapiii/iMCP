@@ -12,9 +12,9 @@ INSTALL_APP="${IMCP_INSTALL_APP:-/Applications/iMCP.app}"
 APP_EXECUTABLE="${INSTALL_APP}/Contents/MacOS/iMCP"
 CLI_EXECUTABLE="${INSTALL_APP}/Contents/MacOS/imcp-server"
 WATCHDOG_EXECUTABLE="${INSTALL_APP}/Contents/MacOS/iMCPAlwaysOn"
-BUNDLE_ID="co.dododo.iMCP"
 APP_SUPPORT_DIR="${HOME}/Library/Application Support/iMCP"
 ENDPOINT_FILE="${APP_SUPPORT_DIR}/listener-endpoint.json"
+FIND_MY_PEOPLE_ARTIFACTS="${IMCP_ROOT_DIR}/Scripts/find_my_people_artifacts.py"
 # install-local.sh and test.sh build into the same tree with the same flags,
 # so a local loop compiles once. Debug signs with the development identity and
 # an automatically managed profile, which is what puts the keychain access
@@ -27,6 +27,18 @@ IMCP_XCODEBUILD_DEBUG=(
   -derivedDataPath "${DERIVED_DATA_PATH}"
   -allowProvisioningUpdates
 )
+
+# Debug and Release builds have different bundle ids, so it is read from the
+# bundle in question.
+imcp_bundle_id() {
+  /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist"
+}
+
+# Prints one Find My People setup path: directory, handoff, envelope, baseline,
+# or restoration.
+imcp_find_my_people_artifact_path() {
+  /usr/bin/python3 -I "${FIND_MY_PEOPLE_ARTIFACTS}" path "${APP_SUPPORT_DIR}" "$1"
+}
 
 # Prints the pid of every process running exactly this executable. The name
 # only picks candidates: the XCTest host and Xcode-run builds are also called

@@ -5,13 +5,11 @@ MODE="${1:---dry-run}"
 # shellcheck source=lib/imcp.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/imcp.sh"
 ROOT="${IMCP_ROOT_DIR}"
-ARTIFACTS="${ROOT}/Scripts/find_my_people_artifacts.py"
-artifact_path() { /usr/bin/python3 -I "${ARTIFACTS}" path "${APP_SUPPORT_DIR}" "$1"; }
-ARTIFACT_DIR="$(artifact_path directory)"
-HANDOFF="$(artifact_path handoff)"
-ENVELOPE="$(artifact_path envelope)"
-BASELINE="$(artifact_path baseline)"
-RESTORATION="$(artifact_path restoration)"
+ARTIFACT_DIR="$(imcp_find_my_people_artifact_path directory)"
+HANDOFF="$(imcp_find_my_people_artifact_path handoff)"
+ENVELOPE="$(imcp_find_my_people_artifact_path envelope)"
+BASELINE="$(imcp_find_my_people_artifact_path baseline)"
+RESTORATION="$(imcp_find_my_people_artifact_path restoration)"
 CAPTURE_TIMEOUT_SECONDS=300
 
 ensure_artifact_directory() {
@@ -38,7 +36,7 @@ preflight() {
   done
   ensure_artifact_directory
   [[ -f "${HANDOFF}" && ! -L "${HANDOFF}" ]] || { echo "prepare setup in iMCP first" >&2; exit 1; }
-  /usr/bin/python3 -I "${ARTIFACTS}" check-handoff "${HANDOFF}"
+  /usr/bin/python3 -I "${FIND_MY_PEOPLE_ARTIFACTS}" check-handoff "${HANDOFF}"
   # shellcheck disable=SC2207 # pgrep prints one numeric PID per line; splitting is intended and bash 3.2 has no mapfile
   PIDS=($(/usr/bin/pgrep -x findmylocateagent))
   [[ "${#PIDS[@]}" -eq 1 ]] || { echo "expected exactly one findmylocateagent" >&2; exit 1; }

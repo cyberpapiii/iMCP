@@ -9,6 +9,8 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
+const dispatchTool = "utilities_beep";
+
 function parseArgs(argv) {
     const args = { app: null, appExecutable: null, binary: null, runs: 5, startupRuns: 3, loadCalls: 100, cpuLoadMs: 3000, concurrency: 4, timeoutMs: 20000 };
     for (let i = 0; i < argv.length; i += 1) {
@@ -205,7 +207,12 @@ async function preflight(args) {
     const session = new MCPSession(args.binary, args.timeoutMs);
     try {
         await session.start();
-        await session.request("tools/list", {});
+        const { message } = await session.request("tools/list", {});
+        // A tool that is off, renamed, or not granted to this client is refused
+        // before dispatch, which would pass for the invalid-sound failure.
+        if (!message.result?.tools?.some((tool) => tool.name === dispatchTool)) {
+            throw new Error(`${dispatchTool} is not listed for this client; turn it on and grant it in iMCP`);
+        }
     } catch (error) {
         if (/initialize timed out/.test(error.message)) {
             throw new Error(
@@ -311,11 +318,11 @@ async function main() {
             // Invalid enum value reaches application dispatch and fails before
             // NSSound, keeping repeated measurements silent and side-effect free.
             const { message } = await session.request("tools/call", {
-                name: "utilities_beep",
+                name: dispatchTool,
                 arguments: { sound: "__imcp_benchmark_invalid__" },
             });
             if (!message.error && message.result?.isError !== true) {
-                throw new Error("utilities_beep accepted the invalid sound; dispatch was not measured");
+                throw new Error(`${dispatchTool} accepted the invalid sound; dispatch was not measured`);
             }
             return elapsedMs(started);
         });
@@ -323,7 +330,7 @@ async function main() {
 
         const cpuWork = sustainedRequests(sessions, args.cpuLoadMs, async (session) => {
             await session.request("tools/call", {
-                name: "utilities_beep",
+                name: dispatchTool,
                 arguments: { sound: "__imcp_benchmark_invalid__" },
             });
         });

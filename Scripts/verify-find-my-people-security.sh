@@ -33,12 +33,10 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 BPUTIL_OUTPUT="$(/usr/bin/bputil -d 2>&1)"
-if grep -Eiq 'Full Security|security mode[^[:alnum:]]+full' <<<"${BPUTIL_OUTPUT}"; then
-  FULL_SECURITY=true
-else
+grep -Eiq 'Full Security|security mode[^[:alnum:]]+full' <<<"${BPUTIL_OUTPUT}" || {
   echo "could not prove Full Security" >&2
   exit 1
-fi
+}
 
 SIP_OUTPUT="$(/usr/bin/csrutil status 2>&1)"
 ROOT_OUTPUT="$(/usr/bin/csrutil authenticated-root status 2>&1)"
@@ -69,6 +67,6 @@ fi
 # -I keeps this root interpreter off the invoking user's PYTHON* variables,
 # user site-packages, and the script's own directory.
 /usr/bin/python3 -I "${ARTIFACTS}" report \
-  "${MODE}" "${OUTPUT}" "${ENVELOPE}" "${FULL_SECURITY}" "${DEVELOPER}" "${BOOT_UUID}"
+  "${MODE}" "${OUTPUT}" "${ENVELOPE}" "${DEVELOPER}" "${BOOT_UUID}"
 
 echo "wrote a metadata-only ${MODE} report (not an authoritative cryptographic receipt)"

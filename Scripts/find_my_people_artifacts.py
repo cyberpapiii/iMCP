@@ -2,9 +2,9 @@
 
 The app reads and writes the same files in
 App/Location/FindMyPeople/FindMyPeopleBootstrap.swift, and
-iMCPTests/FindMyPeopleBootstrapTests.swift fails when a constant here stops
-matching it. The on-disk format must not change: a handoff or envelope written
-by an earlier version still has to import.
+iMCPTests/FindMyPeopleBootstrapTests.swift fails when what this module reads or
+writes stops matching it. The on-disk format must not change: a handoff or
+envelope written by an earlier version still has to import.
 
 Standard library only, and no import of anything beside it: the LLDB capture
 loads this file by absolute path, and the security verifier runs it as root
@@ -13,7 +13,7 @@ with `python3 -I`.
 Run as a script:
   find_my_people_artifacts.py path APP_SUPPORT_DIR KIND
   find_my_people_artifacts.py check-handoff HANDOFF_JSON
-  find_my_people_artifacts.py report MODE OUTPUT ENVELOPE FULL_SECURITY DEVELOPER BOOT_UUID
+  find_my_people_artifacts.py report MODE OUTPUT ENVELOPE DEVELOPER BOOT_UUID
 """
 
 import hashlib
@@ -32,8 +32,8 @@ ENVELOPE_FORMAT = "imcp-find-my-people-envelope-v1"
 REPORT_FORMAT = "imcp-find-my-people-restoration-v1"
 PAYLOAD_MAGIC = b"iMCPFMP1"
 
-# Relative to ~/Library/Application Support.
-ARTIFACT_DIRECTORY = "iMCP/FindMyPeopleBootstrap"
+# Relative to iMCP's Application Support folder.
+ARTIFACT_DIRECTORY = "FindMyPeopleBootstrap"
 HANDOFF_NAME = "handoff.json"
 ENVELOPE_NAME = "envelope.json"
 BASELINE_NAME = "baseline.json"
@@ -42,9 +42,6 @@ RESTORATION_NAME = "restoration.json"
 HANDOFF_KEYS = ("format", "nonce", "baseline_digest", "installation_binding", "public_key_pem")
 # Present in every handoff the app writes; older ones may lack it.
 HANDOFF_OPTIONAL_KEYS = ("prepared_at",)
-ENVELOPE_KEYS = ("format", "nonce", "baseline_digest", "installation_binding", "ciphertext")
-REPORT_KEYS = ("format", "authoritative", "baselineDigest", "envelopeDigest", "posture")
-POSTURE_KEYS = ("fullSecurityEnabled", "sipEnabled", "authenticatedRootEnabled", "unsafeBootArguments", "developerToolsSecurityEnabled", "bootSessionUUID")
 
 MAXIMUM_ARTIFACT_BYTES = 16_384
 
@@ -212,8 +209,12 @@ def payload_for(handoff, key):
     )
 
 
-def write_report(mode, output, envelope, full_security, developer, boot_uuid, uid, gid):
-    """Publishes the metadata-only baseline or restoration report."""
+def write_report(mode, output, envelope, developer, boot_uuid, uid, gid):
+    """Publishes the metadata-only baseline or restoration report.
+
+    Call it only once Full Security, SIP, authenticated root, and the boot
+    arguments have passed: the report states that they did.
+    """
     output = os.path.abspath(output)
     expected_output = BASELINE_NAME if mode == "baseline" else RESTORATION_NAME
     if mode not in ("baseline", "restoration") or os.path.basename(output) != expected_output:
@@ -234,7 +235,7 @@ def write_report(mode, output, envelope, full_security, developer, boot_uuid, ui
             ).hexdigest()
 
         posture = {
-            "fullSecurityEnabled": full_security,
+            "fullSecurityEnabled": True,
             "sipEnabled": True,
             "authenticatedRootEnabled": True,
             "unsafeBootArguments": [],
@@ -259,7 +260,7 @@ def write_report(mode, output, envelope, full_security, developer, boot_uuid, ui
 
 
 def _report_command(arguments):
-    mode, output, envelope, full_security, developer, boot_uuid = arguments
+    mode, output, envelope, developer, boot_uuid = arguments
     try:
         uid = int(os.environ["SUDO_UID"])
         gid = int(os.environ["SUDO_GID"])
@@ -267,7 +268,6 @@ def _report_command(arguments):
             mode,
             output,
             envelope,
-            full_security == "true",
             developer == "true",
             boot_uuid,
             uid,
@@ -300,7 +300,7 @@ def main(argv):
     commands = {
         "path": (2, lambda arguments: print(artifact_path(*arguments)) or 0),
         "check-handoff": (1, _check_handoff_command),
-        "report": (6, _report_command),
+        "report": (5, _report_command),
     }
     if len(argv) < 1 or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][0]:
         print(__doc__.split("Run as a script:")[1].strip(), file=sys.stderr)

@@ -252,15 +252,10 @@ final class FindMyPeopleBootstrapTests: XCTestCase {
 /// `Scripts/find_my_people_artifacts.py`, because they run under sudo and LLDB
 /// where the app's code is not available. These fail when the copies drift.
 final class FindMyPeopleArtifactScriptContractTests: XCTestCase {
-    private static let scriptsDirectory = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .appendingPathComponent("Scripts", isDirectory: true)
-
     /// The string literals of each top-level `NAME = ...` assignment.
     private func pythonConstants() throws -> [String: [String]] {
         let source = try String(
-            contentsOf: Self.scriptsDirectory.appendingPathComponent("find_my_people_artifacts.py"),
+            contentsOf: Scripts.directory.appendingPathComponent("find_my_people_artifacts.py"),
             encoding: .utf8
         )
         var constants: [String: [String]] = [:]
@@ -280,7 +275,7 @@ final class FindMyPeopleArtifactScriptContractTests: XCTestCase {
         return Set(try XCTUnwrap(object as? [String: Any]).keys)
     }
 
-    func testFormatsMagicAndFileNamesMatchTheApp() throws {
+    func testFormatsAndMagicMatchTheApp() throws {
         let constants = try pythonConstants()
         XCTAssertEqual(constants["HANDOFF_FORMAT"], [FindMyPeopleBootstrap.handoffFormat])
         XCTAssertEqual(constants["ENVELOPE_FORMAT"], [FindMyPeopleBootstrap.envelopeFormat])
@@ -289,68 +284,112 @@ final class FindMyPeopleArtifactScriptContractTests: XCTestCase {
             constants["PAYLOAD_MAGIC"],
             [String(decoding: FindMyPeopleBootstrap.payloadMagic, as: UTF8.self)]
         )
+    }
 
-        let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let directory = try XCTUnwrap(constants["ARTIFACT_DIRECTORY"]?.first)
-        XCTAssertEqual(
-            applicationSupport.appendingPathComponent(directory, isDirectory: true).path,
-            FindMyPeopleBootstrap.artifactDirectory.path
+    /// Asks through the function the bootstrap script gets its paths from.
+    func testTheBootstrapScriptUsesTheAppsArtifactPaths() throws {
+        let paths = try Scripts.bash(
+            """
+            for kind in directory handoff envelope baseline restoration; do
+              imcp_find_my_people_artifact_path "$kind"
+            done
+            """
         )
-        XCTAssertEqual(constants["HANDOFF_NAME"], [FindMyPeopleBootstrap.handoffURL.lastPathComponent])
-        XCTAssertEqual(constants["ENVELOPE_NAME"], [FindMyPeopleBootstrap.envelopeURL.lastPathComponent])
-        XCTAssertEqual(constants["BASELINE_NAME"], [FindMyPeopleBootstrap.baselineReportURL.lastPathComponent])
         XCTAssertEqual(
-            constants["RESTORATION_NAME"],
-            [FindMyPeopleBootstrap.restorationReportURL.lastPathComponent]
+            paths.split(separator: "\n").map(String.init),
+            [
+                FindMyPeopleBootstrap.artifactDirectory, FindMyPeopleBootstrap.handoffURL,
+                FindMyPeopleBootstrap.envelopeURL, FindMyPeopleBootstrap.baselineReportURL,
+                FindMyPeopleBootstrap.restorationReportURL,
+            ].map(\.path)
         )
     }
 
-    func testJSONKeysMatchTheAppsCodingKeys() throws {
+    /// The scripts read a handoff the app encoded, and the app decodes the
+    /// envelope and report they wrote. The scripts' files carry no key the app
+    /// does not know.
+    func testEachSideReadsWhatTheOtherWrites() throws {
         let constants = try pythonConstants()
         let handoff = FindMyPeopleBootstrap.Handoff(
             format: FindMyPeopleBootstrap.handoffFormat,
             nonce: UUID(),
-            baselineDigest: "",
-            installationBinding: "",
+            baselineDigest: String(repeating: "a5", count: 32),
+            installationBinding: String(repeating: "5a", count: 32),
             preparedAt: Date(),
-            publicKeyPEM: ""
+            publicKeyPEM: "pem"
         )
         XCTAssertEqual(
             try keys(of: handoff),
             Set(try XCTUnwrap(constants["HANDOFF_KEYS"]) + XCTUnwrap(constants["HANDOFF_OPTIONAL_KEYS"]))
         )
 
-        let envelope = FindMyPeopleBootstrap.Envelope(
-            format: FindMyPeopleBootstrap.envelopeFormat,
-            nonce: UUID(),
-            baselineDigest: "",
-            installationBinding: "",
-            ciphertext: ""
+        let directory = try makeTemporaryDirectory()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let maximumBytes = try Scripts.artifactsPython(
+            """
+            directory, handoff = sys.argv[2], json.loads(sys.argv[3])
+            assert artifacts.is_valid_handoff(handoff)
+            owner = os.stat(directory)
+            uid, gid = owner.st_uid, owner.st_gid
+            descriptor = artifacts.open_private_directory(directory, uid, gid)
+            envelope = artifacts.canonical_json(artifacts.envelope_for(handoff, "Y2lwaGVydGV4dA=="))
+            artifacts.publish_private_file(descriptor, artifacts.ENVELOPE_NAME, envelope, uid, gid)
+            path = lambda name: os.path.join(directory, name)
+            artifacts.write_report(
+                "restoration", path(artifacts.RESTORATION_NAME), path(artifacts.ENVELOPE_NAME), True, "boot", uid, gid
+            )
+            print(artifacts.MAXIMUM_ARTIFACT_BYTES, end="")
+            """,
+            [directory.path, String(decoding: JSONEncoder().encode(handoff), as: UTF8.self)]
         )
-        XCTAssertEqual(try keys(of: envelope), Set(try XCTUnwrap(constants["ENVELOPE_KEYS"])))
+        XCTAssertEqual(
+            String(decoding: maximumBytes, as: UTF8.self),
+            String(FindMyPeopleBootstrap.maximumArtifactBytes)
+        )
 
+        func written<T: Codable>(_ type: T.Type, at url: URL) throws -> (value: T, data: Data) {
+            let data = try Data(contentsOf: directory.appendingPathComponent(url.lastPathComponent))
+            let value = try JSONDecoder().decode(type, from: data)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(try keys(of: value), Set(object.keys))
+            return (value, data)
+        }
+        let envelope = try written(FindMyPeopleBootstrap.Envelope.self, at: FindMyPeopleBootstrap.envelopeURL)
+        XCTAssertEqual(envelope.value.format, FindMyPeopleBootstrap.envelopeFormat)
+        XCTAssertEqual(envelope.value.nonce, handoff.nonce)
+        XCTAssertEqual(envelope.value.baselineDigest, handoff.baselineDigest)
+        XCTAssertEqual(envelope.value.installationBinding, handoff.installationBinding)
+        XCTAssertEqual(envelope.value.ciphertext, "Y2lwaGVydGV4dA==")
+
+        let report = try written(
+            FindMyPeopleRestorationReport.self,
+            at: FindMyPeopleBootstrap.restorationReportURL
+        )
         let posture = FindMyPeopleSecurityPosture(
             fullSecurityEnabled: true,
             sipEnabled: true,
             authenticatedRootEnabled: true,
             unsafeBootArguments: [],
-            developerToolsSecurityEnabled: false,
-            bootSessionUUID: ""
+            developerToolsSecurityEnabled: true,
+            bootSessionUUID: "boot"
         )
-        let report = FindMyPeopleRestorationReport(
-            format: FindMyPeopleBootstrap.restorationReportFormat,
-            authoritative: false,
-            baselineDigest: "",
-            envelopeDigest: "",
-            posture: posture
+        XCTAssertEqual(
+            report.value,
+            FindMyPeopleRestorationReport(
+                format: FindMyPeopleBootstrap.restorationReportFormat,
+                authoritative: false,
+                baselineDigest: try posture.stableDigest().hexString,
+                envelopeDigest: Data(SHA256.hash(data: envelope.data)).hexString,
+                posture: posture
+            )
         )
-        XCTAssertEqual(try keys(of: report), Set(try XCTUnwrap(constants["REPORT_KEYS"])))
-        XCTAssertEqual(try keys(of: posture), Set(try XCTUnwrap(constants["POSTURE_KEYS"])))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: report.data) as? [String: Any])
+        XCTAssertEqual(try keys(of: posture), Set(try XCTUnwrap(object["posture"] as? [String: Any]).keys))
     }
 
     func testObserverWatchesTheDatabasesTheProviderReads() throws {
         let observer = try String(
-            contentsOf: Self.scriptsDirectory.appendingPathComponent("observe-find-my-people.sh"),
+            contentsOf: Scripts.directory.appendingPathComponent("observe-find-my-people.sh"),
             encoding: .utf8
         )
         XCTAssertTrue(observer.contains("${DARWIN_DIR}\(LocalStoragePeopleProvider.confinementSubPath)\""))
@@ -361,7 +400,7 @@ final class FindMyPeopleArtifactScriptContractTests: XCTestCase {
     /// them at `FindMyPeopleBootstrapPayload.Layout`. Same order, no gaps.
     func testThePayloadLayoutMatchesTheCapturesFieldOrder() throws {
         let source = try String(
-            contentsOf: Self.scriptsDirectory.appendingPathComponent("find_my_people_artifacts.py"),
+            contentsOf: Scripts.directory.appendingPathComponent("find_my_people_artifacts.py"),
             encoding: .utf8
         )
         let start = try XCTUnwrap(source.range(of: "def payload_for(handoff, key):"))

@@ -461,9 +461,7 @@ upload_asset() {
     exit 1
   fi
   local upload_path="${DIST_DIR}/${APP_NAME}.zip"
-  if [[ "${release_zip_path}" != "${upload_path}" ]]; then
-    cp -f "${release_zip_path}" "${upload_path}"
-  fi
+  cp -f "${release_zip_path}" "${upload_path}"
   echo "Uploading release asset ${upload_path}"
   # --clobber so a resumed publish can replace a partial upload.
   gh release upload "${VERSION}" "${upload_path}" -R "${RELEASE_REPO}" --clobber
