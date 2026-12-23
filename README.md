@@ -394,7 +394,10 @@ installed app's always-on watchdog and `imcp-server` processes, stops
 scheme's tests directly fails while the installed app is running.
 A test that runs for more than one minute fails as hung, and the run goes on
 with the next test.
-`--app-only`, `--cli-only`, and `--only iMCPTests/<TestClass>` narrow the run.
+It prints build errors, failed tests, and one count per suite; the full output
+is in `.build/test.log`.
+`--app-only`, `--cli-only`, and `--only iMCPTests/<TestClass>` (or
+`imcp-serverTests/<TestClass>`) narrow the run.
 `Scripts/lint.sh` is the CI format check (`--fix` formats first, `--scripts`
 checks the shell, Python, and Node scripts).
 
@@ -449,9 +452,9 @@ cleanup, run:
 Scripts/ship.sh -m "fix: describe the change"
 ```
 
-The command creates a `ship/*` branch when run on `main`, formats, lints, and
-builds the checkout, commits tracked changes, pushes, opens a PR, waits for CI
-(which runs both test suites), merges it, updates the `main` worktree to the
+The command creates a `ship/*` branch when run on `main`, formats, lints,
+commits tracked changes, pushes, opens a PR, builds the checkout while CI runs
+both test suites, merges it once both pass, updates the `main` worktree to the
 exact merge commit, installs and verifies `/Applications/iMCP.app`, then
 removes the merged branch, any temporary worktree, and other local branches
 whose PRs already merged. Untracked files stop the run; `git add` the ones

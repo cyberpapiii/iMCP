@@ -20,7 +20,7 @@ usage() {
   cat <<'EOF'
 Usage: Scripts/ship.sh [options]
 
-Format, build, commit, push, open a PR, merge it after CI, install the exact
+Format, commit, push, open a PR, build locally while CI runs, merge, install the exact
 merged main build, then remove the merged branch, temporary worktree, and any
 other local branch whose PR already merged.
 
@@ -178,12 +178,6 @@ if [[ "${ALLOW_RECORD_DELETES}" != "1" ]]; then
   fi
 fi
 
-# Compiles with this Mac's Xcode, which can be newer than CI's, and warms the
-# incremental build the post-merge install reuses. The running app is untouched.
-if [[ "${INSTALL}" == "1" ]]; then
-  "${ROOT_DIR}/Scripts/install-local.sh" build
-fi
-
 if [[ "${LOCAL_TESTS}" == "1" ]]; then
   "${ROOT_DIR}/Scripts/test.sh"
 fi
@@ -205,6 +199,13 @@ if [[ -z "${pr_url}" ]]; then
     --title "${PR_TITLE}" "${body_arguments[@]}")"
 fi
 echo "PR: ${pr_url}"
+
+# Compiles with this Mac's Xcode, which can be newer than CI's, and warms the
+# incremental build the post-merge install reuses. It runs while CI does, and
+# a failure here stops the merge just the same. The running app is untouched.
+if [[ "${INSTALL}" == "1" ]]; then
+  "${ROOT_DIR}/Scripts/install-local.sh" build
+fi
 
 # GitHub can briefly report no checks immediately after PR creation.
 checks_seen="0"

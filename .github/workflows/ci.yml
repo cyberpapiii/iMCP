@@ -101,11 +101,16 @@ jobs:
             - name: Lint
               run: Scripts/lint.sh
 
-            # The same recipe as a local run: build both suites once, then
-            # test the CLI and the app. Nothing is installed on a runner, so
-            # there is no app to stop.
+            # The same recipe as a local run. Nothing is installed on a
+            # runner, so there is no app to stop.
             - name: Build and test
               run: Scripts/test.sh -- $SIGNING_OVERRIDES
+
+            # The step above prints only what failed. A step of its own keeps
+            # `gh run view --log-failed` to those lines.
+            - name: Show the full test log
+              if: failure()
+              run: cat .build/test.log
 
             - name: Save build products
               if: github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
