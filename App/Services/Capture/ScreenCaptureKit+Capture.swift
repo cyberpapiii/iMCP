@@ -1,4 +1,4 @@
-import ScreenCaptureKit
+import CoreGraphics
 
 enum ScreenCaptureContentType: String, Hashable, CaseIterable {
     static let `default`: ScreenCaptureContentType = .display
@@ -27,14 +27,5 @@ enum ScreenCaptureQuality: String, Hashable, CaseIterable {
         case .max:
             return 2.0
         }
-    }
-}
-
-extension SCShareableContent {
-    static func getAvailableContent() async throws -> SCShareableContent {
-        return try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: true
-        )
     }
 }

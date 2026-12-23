@@ -14,21 +14,13 @@ extension BookmarkedDatabase {
 
 /// What every source narrows by itself, before the coordinator merges.
 struct NotificationWindow: Equatable {
-    var start: Date?
-    var end: Date?
+    var dates = DateWindow()
     var app: String?
     /// Kept when the title, subtitle, or body contains it, ignoring case.
     var searchTerm: String?
 
-    func contains(_ date: Date) -> Bool {
-        (start.map { date >= $0 } ?? true) && (end.map { date < $0 } ?? true)
-    }
-
     func matchesSearch(_ record: NormalizedNotificationRecord) -> Bool {
-        guard let searchTerm else { return true }
-        return [record.title, record.subtitle, record.body].contains {
-            $0?.localizedCaseInsensitiveContains(searchTerm) ?? false
-        }
+        searchTerm?.isFound(in: record.title, record.subtitle, record.body) ?? true
     }
 }
 
@@ -41,7 +33,7 @@ struct LocalNotificationSource {
             connection = try ReadOnlySQLite(path: databasePath)
         } catch {
             log.error("\(error.localizedDescription)")
-            return failed(notificationSourceStatus(forUnreadableDatabaseAt: databasePath))
+            return .failed(.mac, notificationSourceStatus(forUnreadableDatabaseAt: databasePath))
         }
         do {
             let records = try Self.records(in: connection, window: window, limit: limit)
@@ -55,15 +47,8 @@ struct LocalNotificationSource {
             )
         } catch {
             log.error("Failed to read notification rows: \(error.localizedDescription)")
-            return failed(.malformed)
+            return .failed(.mac, .malformed)
         }
-    }
-
-    private func failed(_ status: NotificationSourceStatus) -> NotificationSourceResult {
-        NotificationSourceResult(
-            records: [],
-            outcome: NotificationSourceOutcome(source: .mac, status: status, isTruncated: false)
-        )
     }
 
     private static func records(
@@ -74,11 +59,11 @@ struct LocalNotificationSource {
         var conditions: [String] = ["record.delivered_date IS NOT NULL"]
         var bindings: [SQLiteValue] = []
 
-        if let start = window.start {
+        if let start = window.dates.start {
             conditions.append("record.delivered_date >= ?")
             bindings.append(.coreDataDate(start))
         }
-        if let end = window.end {
+        if let end = window.dates.end {
             conditions.append("record.delivered_date < ?")
             bindings.append(.coreDataDate(end))
         }
@@ -311,15 +296,12 @@ final class NotificationsService: BookmarkedDatabaseService {
         ) { arguments in
             log.debug("Starting notifications fetch")
 
-            let searchTerm = try Self.query(arguments)
-            let dates = try Self.window(arguments)
             let limit = try Self.limit(arguments)
             let selection = try Self.source(arguments)
             let window = NotificationWindow(
-                start: dates.start,
-                end: dates.end,
+                dates: try Self.window(arguments),
                 app: try Self.app(arguments),
-                searchTerm: searchTerm
+                searchTerm: try Self.query(arguments)
             )
             let coordinator = NotificationFetchCoordinator(
                 localFetch: { window, limit in self.fetchLocal(window, limit: limit) },
@@ -342,20 +324,9 @@ final class NotificationsService: BookmarkedDatabaseService {
             }
         } catch {
             log.error("Notifications database unreachable: \(error.localizedDescription)")
-            return localUnreadable()
+            // Neither the default path nor a bookmark reached the database, so the
+            // default path says why: it is a denial only without Full Disk Access.
+            return .failed(.mac, notificationSourceStatus(forUnreadableDatabaseAt: store.database.path))
         }
-    }
-
-    /// Neither the default path nor a bookmark reached the database, so the
-    /// default path says why: it is a denial only without Full Disk Access.
-    private func localUnreadable() -> NotificationSourceResult {
-        NotificationSourceResult(
-            records: [],
-            outcome: NotificationSourceOutcome(
-                source: .mac,
-                status: notificationSourceStatus(forUnreadableDatabaseAt: store.database.path),
-                isTruncated: false
-            )
-        )
     }
 }

@@ -94,13 +94,14 @@ final class ShortcutsService: Service {
         }.taskOptional()
     }
 
-    /// `subject` names the run in the log and in the failure a client reads.
+    /// Runs the `shortcuts` command and returns what it printed. `subject`
+    /// names the run in the log and in the failure a client reads.
     private func shortcuts(
         _ arguments: [String],
         subject: String,
         within limit: Duration,
         timeoutError: ToolFailure
-    ) async throws -> Data {
+    ) async throws -> PipeBuffer {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shortcutsPath)
         process.arguments = arguments
@@ -158,19 +159,19 @@ final class ShortcutsService: Service {
             log.error("\(subject) failed: \(stderr())")
             throw ToolFailure("\(subject) failed. See iMCP logs for details.")
         }
-        if arguments.first == "list", outputBuffer.truncated { throw ToolFailure("Shortcut list exceeds 1 MiB.") }
-        return outputBuffer.value()
+        return outputBuffer
     }
 
     private func listShortcuts() async throws -> Value {
-        let outputData = try await shortcuts(
+        let printed = try await shortcuts(
             ["list"],
             subject: "shortcuts list",
             within: listTimeout,
             timeoutError: ToolFailure("shortcuts list timed out after \(listTimeout.components.seconds) seconds")
         )
 
-        guard let output = String(data: outputData, encoding: .utf8) else {
+        guard !printed.truncated else { throw ToolFailure("Shortcut list exceeds 1 MiB.") }
+        guard let output = String(data: printed.value(), encoding: .utf8) else {
             return .array([])
         }
 

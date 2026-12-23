@@ -33,14 +33,14 @@ final class PhotoServiceTests: XCTestCase {
 
     /// About 1 km granularity: nearby coordinates share one geocoding lookup.
     func testPlaceCacheKeyGroupsNearbyCoordinates() {
-        let a = photoPlaceCacheKey(latitude: 40.6782, longitude: -73.9442)
-        let b = photoPlaceCacheKey(latitude: 40.6799, longitude: -73.9401)
+        let a = PhotoGridCell(.init(latitude: 40.6782, longitude: -73.9442)).key
+        let b = PhotoGridCell(.init(latitude: 40.6799, longitude: -73.9401)).key
         XCTAssertEqual(a, b)
     }
 
     func testPlaceCacheKeySeparatesDistantCoordinates() {
-        let brooklyn = photoPlaceCacheKey(latitude: 40.6782, longitude: -73.9442)
-        let manhattan = photoPlaceCacheKey(latitude: 40.7831, longitude: -73.9712)
+        let brooklyn = PhotoGridCell(.init(latitude: 40.6782, longitude: -73.9442)).key
+        let manhattan = PhotoGridCell(.init(latitude: 40.7831, longitude: -73.9712)).key
         XCTAssertNotEqual(brooklyn, manhattan)
     }
 

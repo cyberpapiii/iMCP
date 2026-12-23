@@ -2,21 +2,10 @@ import EventKit
 import Foundation
 import Ontology
 
-final class RemindersService: Service {
-    private let access = EventKitAccess(entity: .reminders, store: EKEventStore())
-    private var eventStore: EKEventStore { access.store }
-
+final class RemindersService: EventKitService {
     static let shared = RemindersService()
 
-    var permission: ServicePermission { .eventKit(.reminders) }
-
-    var isActivated: Bool {
-        get async { access.isGranted }
-    }
-
-    func activate() async throws {
-        try await access.activate()
-    }
+    let access = EventKitAccess(entity: .reminders, store: EKEventStore())
 
     private static let completed = ToolArgument<Bool?>.bool(
         "completed",
@@ -100,7 +89,7 @@ final class RemindersService: Service {
             for reminder in reminders {
                 try Task.checkCancellation()
                 if actions.count >= limit { break }
-                if let query, reminder.title?.localizedCaseInsensitiveContains(query) != true { continue }
+                if let query, !query.isFound(in: reminder.title) { continue }
                 actions.append(PlanAction(reminder))
             }
             return actions
@@ -118,9 +107,6 @@ final class RemindersService: Service {
             )
         ) { arguments in
             let fields = try ReminderFields.create(arguments)
-            guard fields.title != nil else {
-                throw ToolInputError("Reminder title is required")
-            }
             let reminder = EKReminder(eventStore: self.eventStore)
             reminder.calendar = self.eventStore.defaultCalendarForNewReminders()
             try discardingChangesOnFailure(to: reminder) {
@@ -209,7 +195,10 @@ struct ReminderFields {
         self.isCompleted = isCompleted
     }
 
+    private static let title = ToolArgument<String?>.nonBlankString("title")
+
     static let create = fields(
+        title: title.required("Reminder title is required").map { $0 },
         due: "Due date/time for the reminder. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
         list: "Reminder list name, matched case-insensitively. Falls back to the default list.",
         priority: ToolArgument.choice(
@@ -218,31 +207,29 @@ struct ReminderFields {
             documentedDefault: EKReminderPriority.none
         ),
         alarms: "Minutes before the due date to fire each alarm",
-        completed: nil,
-        required: ["title"]
+        completed: nil
     )
 
     static let update = fields(
+        title: title,
         due: "New due date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
         list: "Move the reminder to this list, matched case-insensitively",
         priority: ToolArgument.choice("priority", among: EKReminderPriority.names),
         alarms:
             "Minutes before the due date to fire each alarm. Replaces every existing alarm; an empty array removes them all.",
-        completed: "true marks the reminder done; false reopens it",
-        required: []
+        completed: "true marks the reminder done; false reopens it"
     )
 
     /// `completed` nil leaves the field out of the schema and out of what is
     /// read, so an undocumented key cannot change the reminder.
     private static func fields(
+        title: ToolArgument<String?>,
         due dueDescription: String,
         list listDescription: String,
         priority: ToolArgument<EKReminderPriority?>,
         alarms alarmsDescription: String,
-        completed completedDescription: String?,
-        required: [String]
+        completed completedDescription: String?
     ) -> ToolArgument<ReminderFields> {
-        let title = ToolArgument<String?>.nonBlankString("title")
         let list = ToolArgument<String?>.string("list", description: listDescription)
         let due = ToolArgument<ParsedDate?>.date("due", description: dueDescription)
         let notes = ToolArgument<String?>.string("notes")
@@ -254,7 +241,7 @@ struct ReminderFields {
         let completed = completedDescription.map { ToolArgument<Bool?>.bool("completed", description: $0) }
         let documented: [any ToolArgumentDeclaration] =
             [title, due, list, notes, priority, alarms] + (completed.map { [$0] } ?? [])
-        return ToolArgument(properties: documented.flatMap(\.properties), required: required) { arguments in
+        return ToolArgument(combining: documented) { arguments in
             ReminderFields(
                 title: try title(arguments),
                 listName: try list(arguments),
@@ -292,7 +279,6 @@ let reminderIdentifier = ToolArgument.required(
     "identifier",
     description: "Identifier of the reminder: the @id value from a recent reminders_fetch"
 )
-/// The same key, described for deleting.
 private let reminderToDelete = ToolArgument.required(
     "identifier",
     description: "Identifier of the reminder to delete: the @id value from a recent reminders_fetch"

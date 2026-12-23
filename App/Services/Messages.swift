@@ -120,7 +120,7 @@ final class MessageService: BookmarkedDatabaseService {
                 ? try AttachmentReader(path: path, immutable: db.accessMode == .immutable) : nil
 
             log.debug(
-                "Fetching messages with date range: \(String(describing: dateRange)), limit: \(requestedLimit)"
+                "Fetching messages with date range: \(dateRange), limit: \(requestedLimit)"
             )
             let found: [FetchedMessage] = try Self.newestMatches(
                 in: dateRange,
@@ -134,13 +134,13 @@ final class MessageService: BookmarkedDatabaseService {
                         let isRead = entry.message.isFromMe || entry.message.isRead
                         guard isRead == isReadFilter else { return false }
                     }
-                    return searchTerm.map { entry.text.localizedCaseInsensitiveContains($0) } ?? true
+                    return searchTerm?.isFound(in: entry.text) ?? true
                 },
                 fetchPage: { (range: Range<Date>, pageSize: Int) -> [FetchedMessage] in
                     try Task.checkCancellation()
                     let page = try db.fetch(
                         FetchRequest<Message>(
-                            predicate: .and(filters + [.dateRange(Self.representable(range))]),
+                            predicate: .and(filters + [.dateRange(range)]),
                             limit: pageSize
                         )
                     )
@@ -215,21 +215,15 @@ final class MessageService: BookmarkedDatabaseService {
     }
 
     /// chat.db stores dates as Int64 nanoseconds since 2001, and madrid
-    /// rejects a bound that does not fit. These stand in for an open end.
+    /// rejects a bound that does not fit.
     private static let earliestDate = Date(timeIntervalSinceReferenceDate: -9_000_000_000)
     private static let latestDate = Date(timeIntervalSinceReferenceDate: 9_000_000_000)
 
-    static func dateRange(start: Date?, end: Date?) -> Range<Date>? {
-        guard start != nil || end != nil else { return nil }
-        let lowerBound = start ?? earliestDate
-        return lowerBound ..< max(lowerBound, end ?? latestDate)
-    }
-
-    /// Clamps a range to dates chat.db can hold, so paging from
-    /// `Date.distantPast` or to `Date.distantFuture` is not a query error.
-    static func representable(_ range: Range<Date>) -> Range<Date> {
-        let lowerBound = min(max(range.lowerBound, earliestDate), latestDate)
-        let upperBound = min(max(range.upperBound, lowerBound), latestDate)
+    /// The range to read, clamped to dates chat.db can hold; an open end
+    /// reaches as far as they go.
+    static func dateRange(start: Date?, end: Date?) -> Range<Date> {
+        let lowerBound = min(max(start ?? earliestDate, earliestDate), latestDate)
+        let upperBound = min(max(end ?? latestDate, lowerBound), latestDate)
         return lowerBound ..< upperBound
     }
 
@@ -276,7 +270,7 @@ final class MessageService: BookmarkedDatabaseService {
     /// attachments with no text shortened even unfiltered results.
     /// `maxScanned` bounds the work for a term that matches nothing.
     static func newestMatches<Item, ID: Hashable>(
-        in range: Range<Date>?,
+        in range: Range<Date>,
         limit: Int,
         pageSize: Int = 500,
         maxScanned: Int = 20_000,
@@ -285,13 +279,12 @@ final class MessageService: BookmarkedDatabaseService {
         matching matches: (Item) -> Bool,
         fetchPage: (Range<Date>, Int) throws -> [Item]
     ) rethrows -> [Item] {
-        let lowerBound = range?.lowerBound ?? .distantPast
-        var upperBound = range?.upperBound ?? .distantFuture
+        var upperBound = range.upperBound
         var found: [Item] = []
         var seen = Set<ID>()
         var scanned = 0
-        while found.count < limit, scanned < maxScanned, lowerBound < upperBound {
-            let page = try fetchPage(lowerBound ..< upperBound, pageSize)
+        while found.count < limit, scanned < maxScanned, range.lowerBound < upperBound {
+            let page = try fetchPage(range.lowerBound ..< upperBound, pageSize)
             scanned += page.count
             for item in page where seen.insert(id(item)).inserted && matches(item) {
                 found.append(item)
