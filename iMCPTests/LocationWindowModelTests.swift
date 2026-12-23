@@ -270,7 +270,7 @@ extension LocationWindowModelTests {
             arrival: Date(),
             lastObserved: Date(),
             ending: .ongoing,
-            place: nil
+            match: .unnamed
         )
         model.sheet = .adding
         await model.addPlace(name: " \n", latitude: 40, longitude: -73, radiusMeters: 80)
@@ -602,7 +602,7 @@ extension LocationWindowModelTests {
             arrival: Date(),
             lastObserved: Date(),
             ending: .ongoing,
-            place: searched
+            match: .inside(searched)
         )
 
         model.sheet = .naming(visit)

@@ -1,7 +1,8 @@
 import Foundation
 
-/// Spaces out the Location window's requests to Apple Maps: routes, nearby
-/// places and addresses. Maps refuses an app that asks more than about once
+/// Spaces out what the Location window asks Apple Maps in the background: the
+/// routes, venues and addresses of the period on show. What a sheet or a tool
+/// asks goes at once. Maps refuses an app that asks more than about once
 /// a second, and while it is refusing, every request (the map's own tiles
 /// included) comes back empty. A long period has hundreds of stops and
 /// steps to ask about, so they queue here one at a time, and after a refusal

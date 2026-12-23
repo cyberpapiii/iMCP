@@ -47,7 +47,7 @@ final class VisitInferenceTests: XCTestCase {
         to: Double,
         now: Double? = nil,
         places: [NamedPlace] = [],
-        rules: VisitInference.Rules = VisitInference.Rules()
+        minimumDwell: TimeInterval = LocationPolicy.defaultDwell
     ) -> DeviceTimeline {
         VisitInference.timeline(
             deviceID: "phone",
@@ -55,7 +55,7 @@ final class VisitInferenceTests: XCTestCase {
             range: base.addingTimeInterval(from * 60) ..< base.addingTimeInterval(to * 60),
             now: base.addingTimeInterval((now ?? to) * 60),
             places: places,
-            rules: rules
+            minimumDwell: minimumDwell
         )
     }
 
@@ -149,7 +149,7 @@ final class VisitInferenceTests: XCTestCase {
     func testASingleOutlierSampleIsNotAVisit() {
         let outlier = sample(minutes: 30, at: (40.74446, -74.94602))
         let samples = stay(from: 0, to: 20) + [outlier] + stay(from: 40, to: 80)
-        let result = timeline(samples, to: 81, rules: VisitInference.Rules(minimumDwell: 0))
+        let result = timeline(samples, to: 81, minimumDwell: 0)
 
         XCTAssertEqual(result.visits.count, 2)
         XCTAssertTrue(result.visits.allSatisfy { $0.samples.count >= 2 })
@@ -276,8 +276,8 @@ extension VisitInferenceTests {
         )
         XCTAssertEqual(timeline.visits.count, 1)
         XCTAssertNil(timeline.visits[0].place)
-        XCTAssertEqual(timeline.visits[0].nearestPlace?.name, "Office")
-        let meters = try? XCTUnwrap(timeline.visits[0].nearestPlaceMeters)
+        XCTAssertEqual(timeline.visits[0].match.nearest?.place.name, "Office")
+        let meters = try? XCTUnwrap(timeline.visits[0].match.nearest?.meters)
         XCTAssertEqual(meters ?? 0, 300, accuracy: 15)
 
         // Home is a kilometre and a half away: nothing nearby to mention.
@@ -288,7 +288,7 @@ extension VisitInferenceTests {
             now: base.addingTimeInterval(35 * 60),
             places: [officePlace]
         )
-        XCTAssertNil(far.visits[0].nearestPlace)
+        XCTAssertNil(far.visits[0].match.nearest)
     }
 
     func testAStayInsideAPlaceDoesNotAlsoListItAsNearby() {
@@ -309,6 +309,6 @@ extension VisitInferenceTests {
             places: [place]
         )
         XCTAssertEqual(timeline.visits[0].place?.name, "Home")
-        XCTAssertNil(timeline.visits[0].nearestPlace)
+        XCTAssertNil(timeline.visits[0].match.nearest)
     }
 }

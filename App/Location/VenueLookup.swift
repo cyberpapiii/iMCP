@@ -40,19 +40,26 @@ actor VenueLookup {
 
     /// The same, but nil when Maps could not be asked or did not answer, so
     /// a caller can tell "nothing here" from "ask again later".
-    func lookUp(latitude: Double, longitude: Double, limit: Int = 3) async -> [NearbyVenue]? {
-        if let cached = cached(latitude: latitude, longitude: longitude, limit: limit) { return cached }
+    /// With a `pacer`, a spot not asked about before waits its turn, and a
+    /// failure holds the queue.
+    func lookUp(
+        latitude: Double,
+        longitude: Double,
+        limit: Int = 3,
+        pacer: MapsPacer? = nil
+    ) async -> [NearbyVenue]? {
+        let key = ReverseGeocoder.buildingKey(latitude: latitude, longitude: longitude)
+        if let known = cache[key] { return Array(known.prefix(limit)) }
+        if let pacer, !(await pacer.turn()) { return nil }
         // A failed lookup is not an answer. Left uncached, the next request retries.
-        guard let found = try? await loader(latitude, longitude, Self.searchRadius) else { return nil }
+        guard let found = try? await loader(latitude, longitude, Self.searchRadius) else {
+            await pacer?.refused()
+            return nil
+        }
         let sorted = found.sorted { $0.meters < $1.meters }
         if cache.count >= Self.cacheLimit { cache.removeAll() }
-        cache[ReverseGeocoder.buildingKey(latitude: latitude, longitude: longitude)] = sorted
+        cache[key] = sorted
         return Array(sorted.prefix(limit))
-    }
-
-    /// The venues already found at a spot, without asking Maps.
-    func cached(latitude: Double, longitude: Double, limit: Int = 3) -> [NearbyVenue]? {
-        cache[ReverseGeocoder.buildingKey(latitude: latitude, longitude: longitude)].map { Array($0.prefix(limit)) }
     }
 
     private static let mapKitLoader: Loader = { latitude, longitude, radius in

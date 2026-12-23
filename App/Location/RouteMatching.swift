@@ -6,6 +6,41 @@ extension CLLocationCoordinate2D {
         CLLocation(latitude: latitude, longitude: longitude)
             .distance(from: CLLocation(latitude: other.latitude, longitude: other.longitude))
     }
+
+    func isSame(as other: CLLocationCoordinate2D) -> Bool {
+        latitude == other.latitude && longitude == other.longitude
+    }
+}
+
+extension [CLLocationCoordinate2D] {
+    func isSamePath(as other: [CLLocationCoordinate2D]) -> Bool {
+        elementsEqual(other) { $0.isSame(as: $1) }
+    }
+}
+
+/// A stretch of track the map may draw as a solid line: consecutive usable
+/// samples closer in time than the gap rule. Anything wider is a gap and
+/// is drawn dashed, because a straight line across an hour of silence
+/// would claim a route nobody observed.
+struct TrackSegment: Equatable {
+    let points: [CLLocationCoordinate2D]
+    /// One timestamp per point, so the map can colour the line by time.
+    let times: [Date]
+    /// The indexes of points that are a stay's pin rather than a fix
+    /// recorded on the move.
+    let stops: Set<Int>
+
+    init(points: [CLLocationCoordinate2D], times: [Date] = [], stops: Set<Int> = []) {
+        self.points = points
+        self.times = times
+        self.stops = stops
+    }
+
+    static func == (lhs: TrackSegment, rhs: TrackSegment) -> Bool {
+        lhs.times == rhs.times
+            && lhs.stops == rhs.stops
+            && lhs.points.isSamePath(as: rhs.points)
+    }
 }
 
 /// Turns the recorded track, one position every few minutes, into the way
@@ -90,7 +125,7 @@ enum RouteMatching {
     /// The steps in the track that a route would improve, each once, the
     /// most travelled first: Maps answers about one a second, and the
     /// streets walked every day are the ones the map is mostly made of.
-    static func legs(in segments: [LocationTimelineItems.Segment]) -> [Leg] {
+    static func legs(in segments: [TrackSegment]) -> [Leg] {
         var times: [String: Int] = [:]
         var legs: [Leg] = []
         for segment in segments {
@@ -112,11 +147,11 @@ enum RouteMatching {
     /// an ocean crossing neither fills the heat map nor uses up the colour
     /// ramp of a day spent in town.
     struct Shaped {
-        var ground: [LocationTimelineItems.Segment] = []
-        var flights: [LocationTimelineItems.Segment] = []
+        var ground: [TrackSegment] = []
+        var flights: [TrackSegment] = []
     }
 
-    static func shape(_ segments: [LocationTimelineItems.Segment], routes: [String: Answer]) -> Shaped {
+    static func shape(_ segments: [TrackSegment], routes: [String: Answer]) -> Shaped {
         var shaped = Shaped()
         for segment in segments {
             var path: [CLLocationCoordinate2D] = []
@@ -125,26 +160,24 @@ enum RouteMatching {
             var straight: [CLLocationCoordinate2D] = []
             func append<C: Collection>(_ points: C) where C.Element == CLLocationCoordinate2D {
                 for point in points {
-                    if let last = path.last, last.latitude == point.latitude, last.longitude == point.longitude {
-                        continue
-                    }
+                    if let last = path.last, last.isSame(as: point) { continue }
                     path.append(point)
                 }
             }
             func flushStraight() {
-                append(LocationTimelineItems.smoothed(straight))
+                append(smoothed(straight))
                 straight = []
             }
             func flushPath() {
                 flushStraight()
-                if path.count > 1 { shaped.ground.append(LocationTimelineItems.Segment(points: path)) }
+                if path.count > 1 { shaped.ground.append(TrackSegment(points: path)) }
                 path = []
             }
             forEachStep(of: segment) { index, from, to, travel in
                 switch travel {
                 case .flight:
                     flushPath()
-                    shaped.flights.append(LocationTimelineItems.Segment(points: greatCircle(from: from, to: to)))
+                    shaped.flights.append(TrackSegment(points: greatCircle(from: from, to: to)))
                 case .walking, .driving:
                     if case .path(let streets) = routes[Leg(from: from, to: to, travel: travel).key], !streets.isEmpty {
                         flushStraight()
@@ -171,9 +204,40 @@ enum RouteMatching {
         return shaped
     }
 
+    /// Chaikin corner cutting: each corner is replaced by two points a
+    /// quarter of the way along its edges, so a zigzag of sparse fixes
+    /// reads as a path. The ends stay exactly where the fixes were, and the
+    /// cut never leaves the triangle of the three fixes around a corner.
+    static func smoothed(_ points: [CLLocationCoordinate2D], iterations: Int = 2) -> [CLLocationCoordinate2D] {
+        guard points.count > 2, iterations > 0 else { return points }
+        var current = points
+        for _ in 0 ..< iterations {
+            var next: [CLLocationCoordinate2D] = [current[0]]
+            for index in 0 ..< (current.count - 1) {
+                let a = current[index]
+                let b = current[index + 1]
+                next.append(
+                    CLLocationCoordinate2D(
+                        latitude: a.latitude * 0.75 + b.latitude * 0.25,
+                        longitude: a.longitude * 0.75 + b.longitude * 0.25
+                    )
+                )
+                next.append(
+                    CLLocationCoordinate2D(
+                        latitude: a.latitude * 0.25 + b.latitude * 0.75,
+                        longitude: a.longitude * 0.25 + b.longitude * 0.75
+                    )
+                )
+            }
+            next.append(current[current.count - 1])
+            current = next
+        }
+        return current
+    }
+
     /// Calls `body` for each step with the index of the point it ends at.
     private static func forEachStep(
-        of segment: LocationTimelineItems.Segment,
+        of segment: TrackSegment,
         _ body: (Int, CLLocationCoordinate2D, CLLocationCoordinate2D, Travel) -> Void
     ) {
         let points = segment.points
@@ -279,11 +343,7 @@ enum RouteMatching {
 struct AppleMapsRouter: Sendable {
     let pacer: MapsPacer
 
-    var router: RouteMatching.Router {
-        { leg in await route(leg) }
-    }
-
-    func route(_ leg: RouteMatching.Leg) async -> RouteMatching.Answer? {
+    @Sendable func route(_ leg: RouteMatching.Leg) async -> RouteMatching.Answer? {
         guard await pacer.turn() else { return nil }
         let request = MKDirections.Request()
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: leg.from))
