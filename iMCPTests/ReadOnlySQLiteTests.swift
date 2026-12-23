@@ -1,22 +1,17 @@
-import SQLite3
 import XCTest
 
 @testable import iMCP
 
 final class ReadOnlySQLiteTests: XCTestCase {
     private func makeDatabase() throws -> String {
-        let path = try makeTemporaryDirectory().appendingPathComponent("fixture.db").path
-        var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
-        defer { sqlite3_close(db) }
-        let sql = """
+        try makeTemporaryDatabase(
+            """
             CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT, at REAL, payload BLOB);
             INSERT INTO item VALUES (1, 'one', 10, x'0102');
             INSERT INTO item VALUES (2, NULL, 20, NULL);
             INSERT INTO item VALUES (3, 'three', 30, x'03');
             """
-        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
-        return path
+        )
     }
 
     func testRowsBindInOrderAndReadTypedColumns() throws {
@@ -67,6 +62,20 @@ final class ReadOnlySQLiteTests: XCTestCase {
         }
     }
 
+    /// The description is what the log records. It names the file and never
+    /// its directory, and none of it reaches an MCP client.
+    func testOpenFailureIsLoggedByFileNameAndHiddenFromClients() {
+        let absent = temporaryDirectoryURL().appendingPathComponent("absent.db")
+        XCTAssertThrowsError(try ReadOnlySQLite(path: absent.path)) { error in
+            XCTAssertTrue(error is ReadOnlySQLite.OpenError)
+            XCTAssertEqual(error.localizedDescription, "Failed to open absent.db: unable to open database file")
+            XCTAssertEqual(
+                sanitizedToolErrorMessage(for: error),
+                "Tool execution failed. See iMCP logs for details."
+            )
+        }
+    }
+
     func testEveryOpenModeReads() throws {
         let path = try makeDatabase()
         for mode: ReadOnlySQLite.Mode in [
@@ -85,5 +94,4 @@ final class ReadOnlySQLiteTests: XCTestCase {
         XCTAssertEqual(FileAccessStatus(errno: ENOTDIR), .notADirectory)
         XCTAssertEqual(FileAccessStatus(errno: EIO), .other)
     }
-
 }

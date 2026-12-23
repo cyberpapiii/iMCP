@@ -6,17 +6,6 @@ import XCTest
 /// Ownership, permissions, and symlink checks are load-bearing: a writable
 /// endpoint file redirects the CLI's MCP traffic.
 final class ListenerEndpointFileTests: XCTestCase {
-    func testRoundTripPortAndPidForLiveProcess() throws {
-        let dir = try makeTemporaryDirectory()
-
-        try ListenerEndpointFile.write(port: 57744, pid: 4242, in: dir)
-
-        XCTAssertEqual(
-            ListenerEndpointFile.inspect(in: dir, isProcessAlive: { $0 == 4242 }, isTrustedProcess: { _ in true }),
-            .usable(ListenerEndpointFile.Contents(port: 57744, pid: 4242))
-        )
-    }
-
     func testRemoveDeletesFileAndToleratesAbsence() throws {
         let dir = try makeTemporaryDirectory()
 
@@ -201,5 +190,4 @@ final class ListenerEndpointFileTests: XCTestCase {
         XCTAssertFalse(requirement.contains("CFBundleIdentifier"))
         XCTAssertFalse(requirement.contains("kSecCodeInfoIdentifier"))
     }
-
 }

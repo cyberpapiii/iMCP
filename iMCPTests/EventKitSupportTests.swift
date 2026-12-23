@@ -34,7 +34,12 @@ final class EventKitSupportTests: XCTestCase {
                 "Calendar not found: Wrok. Call calendars_list for valid names."
             )
         }
-        XCTAssertEqual(EventKitEntity.reminders.listTool, "reminders_lists")
+        XCTAssertThrowsError(try EventKitEntity.reminders.requireSingleContainer([String](), named: "Wrok")) {
+            XCTAssertEqual(
+                sanitizedToolErrorMessage(for: $0),
+                "Reminder list not found: Wrok. Call reminders_lists for valid names."
+            )
+        }
     }
 
     func testCalendarOmittedDatesUseNowThroughNextWeek() throws {
@@ -110,17 +115,6 @@ final class EventKitSupportTests: XCTestCase {
         XCTAssertEqual(calendar.component(.hour, from: bounds.end), 23)
         XCTAssertEqual(calendar.component(.minute, from: bounds.end), 59)
         XCTAssertEqual(calendar.component(.second, from: bounds.end), 59)
-    }
-
-    func testUnknownCalendarNameReachesTheCaller() {
-        XCTAssertThrowsError(
-            try EventKitEntity.reminders.requireSingleContainer([String](), named: "Wrok")
-        ) { error in
-            XCTAssertEqual(
-                sanitizedToolErrorMessage(for: error),
-                "Reminder list not found: Wrok. Call reminders_lists for valid names."
-            )
-        }
     }
 
     func testAmbiguousCalendarNameReachesTheCaller() {

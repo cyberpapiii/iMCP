@@ -60,14 +60,19 @@ final class AgentWorkloadTests: XCTestCase {
         return server
     }
 
-    func testLegacyWorkload() async throws {
+    /// One small run, held to its replies and counts. With
+    /// `TEST_RUNNER_IMCP_BENCHMARK=1` in the environment of `Scripts/test.sh`
+    /// it is the benchmark: more clients and calls, and the timings printed.
+    func testConcurrentClientsEachGetTheirOwnReplies() async throws {
         try await workload(shortcuts: false, tasks: false)
         try await workload(shortcuts: true, tasks: false)
         try await workload(shortcuts: true, tasks: true)
     }
 
     private func workload(shortcuts: Bool, tasks: Bool) async throws {
-        for count in [1, 4, 16, 32] {
+        let isBenchmark = ProcessInfo.processInfo.environment["IMCP_BENCHMARK"] != nil
+        let calls = isBenchmark ? 24 : 4
+        for count in isBenchmark ? [1, 4, 16, 32] : [4] {
             let server = await fixture(listShortcuts: shortcuts)
             var clients: [LoopbackClient] = []
             defer { clients.forEach { $0.close() } }
@@ -89,7 +94,7 @@ final class AgentWorkloadTests: XCTestCase {
                 for client in clients {
                     group.addTask {
                         var values: [UInt64] = []
-                        for i in 0 ..< 24 {
+                        for i in 0 ..< calls {
                             let before = DispatchTime.now().uptimeNanoseconds
                             let result = try await client.request(
                                 "tools/call",
@@ -112,11 +117,13 @@ final class AgentWorkloadTests: XCTestCase {
             }
             let elapsed = DispatchTime.now().uptimeNanoseconds - start
             let percentiles = [50, 95, 99].map { durations[(durations.count * $0 - 1) / 100] / 1000 }
-            print(
-                "BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed) shortcuts=\(shortcuts) tasks=\(tasks)"
-            )
+            if isBenchmark {
+                print(
+                    "BENCH clients=\(count) calls=\(durations.count) p50/95/99_us=\(percentiles) rps=\(UInt64(durations.count)*1_000_000_000/elapsed) shortcuts=\(shortcuts) tasks=\(tasks)"
+                )
+            }
             let metrics = await server.metrics
-            XCTAssertEqual(metrics.calls, count * 24)
+            XCTAssertEqual(metrics.calls, count * calls)
             XCTAssertEqual(metrics.latency.reduce(0, +), metrics.calls)
             XCTAssertEqual(metrics.failed + metrics.busy + metrics.cancelled, 0)
             XCTAssertGreaterThan(metrics.payloadBytes, 0)

@@ -363,5 +363,4 @@ final class AppStatusTests: XCTestCase {
             ["Opens Full Disk Access in System Settings", "Opens the iCloud sign-in window", "Opens Settings"]
         )
     }
-
 }

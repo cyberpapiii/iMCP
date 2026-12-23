@@ -175,5 +175,4 @@ final class ServerNetworkManagerGatingTests: XCTestCase {
         XCTAssertEqual(environment.pairedClients.clients, [])
         XCTAssertEqual(environment.iCloud.state, .signedOut)
     }
-
 }

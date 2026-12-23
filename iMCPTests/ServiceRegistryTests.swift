@@ -52,5 +52,4 @@ final class ServiceRegistryTests: XCTestCase {
             MessageService.shared.permission.explanation?.hasSuffix("in the iMCP menu to choose its database.") == true
         )
     }
-
 }

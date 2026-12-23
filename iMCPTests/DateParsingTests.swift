@@ -1,7 +1,3 @@
-import Contacts
-import AppKit
-import Combine
-import SwiftUI
 import XCTest
 @testable import iMCP
 

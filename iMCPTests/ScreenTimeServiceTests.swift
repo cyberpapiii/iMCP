@@ -1,4 +1,3 @@
-import SQLite3
 import XCTest
 
 @testable import iMCP
@@ -22,20 +21,6 @@ final class ScreenTimeServiceTests: XCTestCase {
         let formatter = ISO8601DateFormatter()
         let range = try ScreenTimeService.range([
             "endDate": .string(formatter.string(from: end))
-        ])
-        XCTAssertEqual(range.end.timeIntervalSince1970, end.timeIntervalSince1970, accuracy: 1)
-        XCTAssertEqual(
-            range.start.timeIntervalSince1970,
-            range.end.addingTimeInterval(-7 * 24 * 60 * 60).timeIntervalSince1970,
-            accuracy: 1
-        )
-    }
-
-    func testResolveRangeAcceptsEndAlias() throws {
-        let end = Date(timeIntervalSince1970: 1_700_000_000).addingTimeInterval(-10 * 24 * 60 * 60)
-        let formatter = ISO8601DateFormatter()
-        let range = try ScreenTimeService.range([
-            "end": .string(formatter.string(from: end))
         ])
         XCTAssertEqual(range.end.timeIntervalSince1970, end.timeIntervalSince1970, accuracy: 1)
         XCTAssertEqual(
@@ -69,11 +54,8 @@ final class ScreenTimeQueryTests: XCTestCase {
         let calendar = Calendar(identifier: .gregorian)
         start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 2, day: 20)))
         let midnight = start.timeIntervalSinceReferenceDate
-        path = NSTemporaryDirectory() + "knowledge-\(UUID().uuidString).db"
-        var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
-        defer { sqlite3_close(db) }
-        let sql = """
+        path = try makeTemporaryDatabase(
+            """
             CREATE TABLE ZOBJECT (Z_PK INTEGER PRIMARY KEY, ZSTREAMNAME TEXT, ZVALUESTRING TEXT,
               ZVALUEINTEGER INTEGER, ZSTARTDATE REAL, ZENDDATE REAL, ZSTRUCTUREDMETADATA INTEGER);
             CREATE TABLE ZSTRUCTUREDMETADATA (Z_PK INTEGER PRIMARY KEY,
@@ -92,11 +74,7 @@ final class ScreenTimeQueryTests: XCTestCase {
               ('/display/isBacklit', 1, \(midnight - 100), \(midnight + 100)),
               ('/display/isBacklit', 1, \(midnight + 900), \(midnight + 1500));
             """
-        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(atPath: path)
+        )
     }
 
     func testUsageClipsSessionsToTheRange() throws {

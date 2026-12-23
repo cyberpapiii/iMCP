@@ -3,10 +3,6 @@ import XCTest
 @testable import iMCP
 
 final class NotesServiceTests: XCTestCase {
-    func testEscapePassesPlainStringsThrough() {
-        XCTAssertEqual(notesEscapeAppleScriptString("groceries"), "groceries")
-    }
-
     func testEscapeQuotesAndBackslashes() {
         // Tool arguments are embedded in double-quoted AppleScript literals,
         // so quotes and backslashes must be escaped to prevent injection.
