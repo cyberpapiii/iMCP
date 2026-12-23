@@ -82,9 +82,9 @@ final class ICloudAuthFlowTests: XCTestCase {
         XCTAssertEqual(credentials.sessionToken, "session-token")
     }
 
-    func testRejectedCodeIsReportedAsSuchAndNotAsAWrongPassword() async throws {
+    func testARejectedCodeSaysSoAndTheNextOneCanStillSignIn() async throws {
         let transport = ScriptedTransport()
-        let (storage, _) = storageInMemory()
+        let (storage, stored) = storageInMemory()
         transport.stubSignInAskingForACode()
         transport.stub("appleauth/auth", json: [String: Any]())
         transport.stub("verify/trusteddevice", json: [String: Any]())
@@ -99,6 +99,13 @@ final class ICloudAuthFlowTests: XCTestCase {
         } catch let error as ICloudAuthError {
             XCTAssertEqual(error, .twoFactorCodeRejected)
         }
+
+        transport.stub("verify/trusteddevice/securitycode")
+        transport.stub("2sv/trust", headers: ["X-Apple-Session-Token": "session-token"])
+        transport.stub("accountLogin", json: accountLoginBody())
+        let account = try await client.submitTwoFactorCode("123456")
+        XCTAssertEqual(account.dsid, "12345")
+        XCTAssertEqual(try savedCredentials(stored()).password, "pw")
     }
 
     func testWrongPasswordIsNotMistakenForATwoFactorPrompt() async throws {
