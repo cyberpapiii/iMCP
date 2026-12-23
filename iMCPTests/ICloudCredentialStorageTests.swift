@@ -36,7 +36,6 @@ final class ICloudCredentialStorageTests: XCTestCase {
     func testKeychainFailureIsNotReadAsSignedOut() {
         let storage = InMemoryKeychainItem(loadFailure: errSecAuthFailed).iCloudCredentialStorage
         XCTAssertEqual(storage.loadBlocking(), .unavailable)
-        XCTAssertNotEqual(storage.loadBlocking(), .missing)
     }
 
     /// A record an older build wrote has no `lastUnattendedPasswordAt`. It

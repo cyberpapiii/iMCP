@@ -108,14 +108,7 @@ final class ICloudHTTPClientTests: XCTestCase {
     /// read them back out.
     func testCookiesStayOutOfTheSharedJar() throws {
         let url = URL(string: "https://idmsa.apple.com/appleauth/auth/signin/init")!
-        let cookie = try XCTUnwrap(
-            HTTPCookie(properties: [
-                .name: "X-APPLE-WEBAUTH-TOKEN",
-                .value: "secret",
-                .domain: "idmsa.apple.com",
-                .path: "/",
-            ])
-        )
+        let cookie = appleCookie("secret", domain: "idmsa.apple.com")
 
         let client = ICloudHTTPClient(protocolClasses: [ICloudStubProtocol.self])
         client.setCookies([cookie], for: url)
@@ -180,14 +173,14 @@ final class ICloudHTTPClientTests: XCTestCase {
     /// cookies have to reach Find My's own sign-in page just as the endpoints
     /// on that domain are accepted, or the page starts without a session.
     func testChinaPartitionCookiesAndEndpointsAreBothApples() throws {
-        func cookie(_ domain: String) throws -> HTTPCookie {
-            try XCTUnwrap(HTTPCookie(properties: [.name: "c", .value: "v", .domain: domain, .path: "/"]))
+        func cookie(_ domain: String) -> HTTPCookie {
+            appleCookie("v", name: "c", domain: domain)
         }
         for domain in [".icloud.com.cn", "p42-fmipweb.icloud.com.cn", ".icloud.com", "idmsa.apple.com"] {
-            XCTAssertTrue(AppleDomain.isSessionCookie(try cookie(domain)), domain)
+            XCTAssertTrue(AppleDomain.isSessionCookie(cookie(domain)), domain)
         }
         for domain in ["evilicloud.com", "icloud.com.evil.net", ".example.com"] {
-            XCTAssertFalse(AppleDomain.isSessionCookie(try cookie(domain)), domain)
+            XCTAssertFalse(AppleDomain.isSessionCookie(cookie(domain)), domain)
         }
         XCTAssertTrue(AppleDomain.isServiceURL(try XCTUnwrap(URL(string: "https://p42-fmipweb.icloud.com.cn"))))
         XCTAssertFalse(AppleDomain.isServiceURL(try XCTUnwrap(URL(string: "https://icloud.com.cn"))))
@@ -198,23 +191,9 @@ final class ICloudHTTPClientTests: XCTestCase {
     func testFindMyAuthorizationCookiesLandInTheSessionJar() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(
-            ICloudCredentials(
-                accountName: "user@example.com",
-                accountCountry: "USA",
-                sessionToken: "token",
-                trustToken: "trust",
-                webAuthToken: nil,
-                webAuthUser: nil,
-                trustedAt: Date(),
-                cookies: [storedWebAuthCookie("live")],
-                password: "pw"
-            )
-        )
+        await storage.save(storedSession(cookies: [storedWebAuthCookie("live")]))
         let authorizer = ScriptedWebAuthorizer()
-        let fmip = try XCTUnwrap(
-            HTTPCookie(properties: [.name: "X-APPLE-WEBAUTH-FMIP", .value: "f", .domain: ".icloud.com", .path: "/"])
-        )
+        let fmip = appleCookie("f", name: "X-APPLE-WEBAUTH-FMIP")
         authorizer.produce([fmip])
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", status: 450)

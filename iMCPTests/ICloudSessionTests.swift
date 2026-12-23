@@ -1,6 +1,4 @@
 import Foundation
-import SQLite3
-import SRP
 import XCTest
 
 @testable import iMCP
@@ -10,17 +8,7 @@ final class ICloudSessionTests: XCTestCase {
     func testStoredSessionSignsInAtLaunchWithoutAPrompt() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(
-            ICloudCredentials(
-                accountName: "user@example.com",
-                accountCountry: "USA",
-                sessionToken: "stored-token",
-                trustToken: "stored-trust",
-                webAuthToken: nil,
-                webAuthUser: nil,
-                trustedAt: Date()
-            )
-        )
+        await storage.save(storedTokens())
         transport.stub("validate", json: accountLoginBody())
 
         let session = ICloudSession(transport: transport, storage: storage)
@@ -48,15 +36,7 @@ final class ICloudSessionTests: XCTestCase {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
         await storage.save(
-            ICloudCredentials(
-                accountName: "user@example.com",
-                accountCountry: "USA",
-                sessionToken: "stored-token",
-                trustToken: "stored-trust",
-                webAuthToken: nil,
-                webAuthUser: nil,
-                trustedAt: Date(timeIntervalSinceNow: -(ICloudStatusCommandLine.trustLifetime + 60))
-            )
+            storedTokens(trustedAt: Date(timeIntervalSinceNow: -(ICloudStatusCommandLine.trustLifetime + 60)))
         )
         // Apple's verdict on the stored session. A network failure would be
         // retried instead (`reconnecting`).
@@ -74,16 +54,14 @@ final class ICloudSessionTests: XCTestCase {
     func testActivatingLocationWithoutASessionUsesTheToolWords() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(storedSession())
+        await storage.save(storedTokens())
         transport.fail("validate", with: URLError(.notConnectedToInternet))
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         XCTAssertEqual(session.state, .reconnecting)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let service = LocationService.testing(
             peopleReadiness: peopleSwitchedOff(),
-            historyStore: LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite")),
+            historyStore: temporaryHistoryStore(),
             session: { session }
         )
 
@@ -104,7 +82,7 @@ final class ICloudSessionTests: XCTestCase {
     func testARestoreThatCannotReachAppleBacksOffBetweenAttempts() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(storedSession())
+        await storage.save(storedTokens())
         for _ in 0 ..< 4 {
             transport.fail("validate", with: URLError(.notConnectedToInternet))
         }
@@ -140,7 +118,7 @@ final class ICloudSessionTests: XCTestCase {
     func testTheProblemIsTheLastFailureThenTheRecordedReason() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(storedSession())
+        await storage.save(storedTokens())
         transport.fail("validate", with: URLError(.notConnectedToInternet))
         let session = ICloudSession(transport: transport, storage: storage)
 
@@ -157,7 +135,7 @@ final class ICloudSessionTests: XCTestCase {
     func testARestoreRetryThatReachesAppleSignsIn() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(storedSession())
+        await storage.save(storedTokens())
         transport.fail("validate", with: URLError(.notConnectedToInternet))
         transport.stub("validate", json: accountLoginBody())
         let clock = TestClock()
@@ -178,9 +156,7 @@ final class ICloudSessionTests: XCTestCase {
     func testRejectedCodeKeepsTheUserOnTheCodeStep() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", status: 409, json: ["authType": "hsa2"])
+        transport.stubSignInAskingForACode()
         transport.stub("appleauth/auth", json: [String: Any]())
         transport.stub("verify/trusteddevice", json: [String: Any]())
 
@@ -200,9 +176,7 @@ final class ICloudSessionTests: XCTestCase {
     func testExpiredSessionSendsTheUserBackToTheStart() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", status: 409, json: ["authType": "hsa2"])
+        transport.stubSignInAskingForACode()
         transport.stub("appleauth/auth", json: [String: Any]())
         transport.stub("verify/trusteddevice", json: [String: Any]())
 
@@ -219,8 +193,7 @@ final class ICloudSessionTests: XCTestCase {
     func testWrongPasswordReturnsToSignedOutWithAReason() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
+        transport.stubSignInHandshake()
         transport.stub("signin/complete", status: 401)
 
         let session = ICloudSession(transport: transport, storage: storage)
@@ -230,26 +203,13 @@ final class ICloudSessionTests: XCTestCase {
         XCTAssertEqual(session.failure, ICloudAuthError.invalidCredentials.errorDescription)
     }
 
-    private func storedSession() -> ICloudCredentials {
-        ICloudCredentials(
-            accountName: "user@example.com",
-            accountCountry: "USA",
-            sessionToken: "stored-token",
-            trustToken: "stored-trust",
-            webAuthToken: nil,
-            webAuthUser: nil,
-            trustedAt: Date()
-        )
-    }
-
     /// A failed manual sign-in replaces nothing, so the earlier session is
     /// still on disk and the UI has to stay in a state that can sign it out.
     func testAFailedSignInOverAStoredSessionAsksToSignInAgain() async {
         let transport = ScriptedTransport()
         let (storage, stored) = storageInMemory()
-        await storage.save(storedSession())
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
+        await storage.save(storedTokens())
+        transport.stubSignInHandshake()
         transport.stub("signin/complete", status: 401)
 
         let session = ICloudSession(transport: transport, storage: storage)
@@ -267,10 +227,8 @@ final class ICloudSessionTests: XCTestCase {
     func testAnExpiredCodeOverAStoredSessionAsksToSignInAgain() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(storedSession())
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", status: 409, json: ["authType": "hsa2"])
+        await storage.save(storedTokens())
+        transport.stubSignInAskingForACode()
         transport.stub("appleauth/auth", json: [String: Any]())
         transport.stub("verify/trusteddevice", json: [String: Any]())
 
@@ -287,11 +245,8 @@ final class ICloudSessionTests: XCTestCase {
     func testSigningOutForgetsTheAccount() async {
         let transport = ScriptedTransport()
         let (storage, stored) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "t"])
-        transport.stub("accountLogin", json: accountLoginBody())
-        transport.stub("initClient", json: ["content": [], "serverContext": [:]])
+        transport.stubSignIn()
+        transport.stub("initClient", json: emptyDeviceListBody)
 
         let session = ICloudSession(transport: transport, storage: storage)
         await session.signIn(accountName: "user@example.com", password: "pw")
@@ -320,7 +275,7 @@ final class ICloudSessionTests: XCTestCase {
     /// Try Again in the sign-in window reads the Keychain again; launching
     /// again is the only other thing that would.
     func testRetryingTheKeychainRestoresTheSessionItCouldNotRead() async throws {
-        let keychain = InMemoryKeychainItem(try JSONEncoder().encode(storedSession()))
+        let keychain = InMemoryKeychainItem(try JSONEncoder().encode(storedTokens()))
         keychain.failLoad(onAttempt: 1, with: errSecInteractionNotAllowed)
         let storage = keychain.iCloudCredentialStorage
         let transport = ScriptedTransport()
@@ -343,11 +298,8 @@ final class ICloudSessionTests: XCTestCase {
         let keychain = InMemoryKeychainItem(failDelete: true)
         let storage = keychain.iCloudCredentialStorage
         let stored = { keychain.data }
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "t"])
-        transport.stub("accountLogin", json: accountLoginBody())
-        transport.stub("initClient", json: ["content": [], "serverContext": [:]])
+        transport.stubSignIn()
+        transport.stub("initClient", json: emptyDeviceListBody)
 
         let session = ICloudSession(transport: transport, storage: storage)
         await session.signIn(accountName: "user@example.com", password: "pw")
@@ -363,11 +315,8 @@ final class ICloudSessionTests: XCTestCase {
     func testRefreshDoesNotInvalidateOnANetworkFailure() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "t"])
-        transport.stub("accountLogin", json: accountLoginBody())
-        transport.stub("initClient", json: ["content": [], "serverContext": [:]])
+        transport.stubSignIn()
+        transport.stub("initClient", json: emptyDeviceListBody)
 
         let session = ICloudSession(transport: transport, storage: storage)
         await session.signIn(accountName: "user@example.com", password: "pw")
@@ -384,29 +333,18 @@ final class ICloudSessionTests: XCTestCase {
     func testRefreshLetsAppleDecideWhetherOldTrustStillWorks() async {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "t"])
-        transport.stub("accountLogin", json: accountLoginBody())
-        transport.stub("initClient", json: ["content": [], "serverContext": [:]])
+        transport.stubSignIn()
+        transport.stub("initClient", json: emptyDeviceListBody)
 
         let session = ICloudSession(transport: transport, storage: storage)
         await session.signIn(accountName: "user@example.com", password: "pw")
         XCTAssertTrue(session.isSignedIn)
 
         await storage.save(
-            ICloudCredentials(
-                accountName: "user@example.com",
-                accountCountry: "USA",
-                sessionToken: "stored-token",
-                trustToken: "stored-trust",
-                webAuthToken: nil,
-                webAuthUser: nil,
-                trustedAt: Date(timeIntervalSinceNow: -(ICloudStatusCommandLine.trustLifetime + 60))
-            )
+            storedTokens(trustedAt: Date(timeIntervalSinceNow: -(ICloudStatusCommandLine.trustLifetime + 60)))
         )
         transport.stub("validate", json: accountLoginBody())
-        transport.stub("initClient", json: ["content": [], "serverContext": [:]])
+        transport.stub("initClient", json: emptyDeviceListBody)
 
         let refreshed = await session.renewRejectedClient()
         XCTAssertNotNil(refreshed)
@@ -418,29 +356,24 @@ final class ICloudSessionTests: XCTestCase {
     func testManualPasswordSignInEntersRepairRecoveryWhenTermsArePending() async throws {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "t"])
         var body = accountLoginBody()
         body["termsUpdateNeeded"] = true
-        transport.stub("accountLogin", json: body)
+        transport.stubSignIn(accountLogin: body)
         let session = ICloudSession(transport: transport, storage: storage)
 
         await session.signIn(accountName: "user@example.com", password: "pw")
 
         XCTAssertEqual(session.state, .needsReauthentication)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertEqual(saved.accountRepairPending, true)
-        XCTAssertEqual(saved.sessionToken, "t")
+        XCTAssertEqual(saved.sessionToken, "fresh-session-token")
     }
 
     func testManualTwoFactorSignInEntersRepairRecoveryWhenTermsArePending() async throws {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
-        transport.stub("signin/complete", status: 409, json: ["authType": "hsa2"])
+        transport.stubSignInAskingForACode()
         transport.stubRaw("appleauth/auth", body: "<html></html>")
         transport.stub("verify/trusteddevice")
         let session = ICloudSession(transport: transport, storage: storage)
@@ -455,7 +388,7 @@ final class ICloudSessionTests: XCTestCase {
 
         XCTAssertEqual(session.state, .needsReauthentication)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertEqual(saved.accountRepairPending, true)
     }
 }
