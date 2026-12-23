@@ -4,7 +4,6 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ci-checks.sh"
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
-ORIGINAL_ROOT="${ROOT_DIR}"
 cd "${ROOT_DIR}"
 REMOTE="${IMCP_SHIP_REMOTE:-origin}"
 BASE_BRANCH="main"
@@ -237,7 +236,7 @@ gh pr merge "${pr_url}" --repo "${repo}" --merge --delete-branch
 
 if [[ "${started_on_base}" == "1" ]]; then
   git switch "${BASE_BRANCH}"
-  main_root="${ORIGINAL_ROOT}"
+  main_root="${ROOT_DIR}"
 else
   main_root="$(git worktree list --porcelain | awk -v branch="refs/heads/${BASE_BRANCH}" '
     /^worktree / { path = substr($0, 10) }
@@ -246,12 +245,11 @@ else
 fi
 
 if [[ -z "${main_root}" ]]; then
-  # A resumed run may start from a feature branch in the primary checkout after
-  # an earlier pre-merge failure. Once GitHub merged it, this clean checkout can
-  # safely become the main worktree again.
-  if [[ "${ORIGINAL_ROOT}" == "$(git rev-parse --show-toplevel)" ]] && git diff --quiet HEAD --; then
+  # A run may start from a feature branch with no other checkout of the base.
+  # Once GitHub merged it, this clean checkout can safely become that one.
+  if git diff --quiet HEAD --; then
     git switch "${BASE_BRANCH}"
-    main_root="${ORIGINAL_ROOT}"
+    main_root="${ROOT_DIR}"
   else
     echo "error: no worktree has ${BASE_BRANCH} checked out; PR merged, local install not started" >&2
     exit 1
@@ -280,12 +278,12 @@ if [[ "${INSTALL}" == "1" ]]; then
   )
 fi
 
-if [[ "${ORIGINAL_ROOT}" != "${main_root}" ]]; then
+if [[ "${ROOT_DIR}" != "${main_root}" ]]; then
   cd "${main_root}"
   # Refused for the primary checkout and for a worktree with untracked files.
   # The ship already succeeded; say so and carry on.
-  git worktree remove "${ORIGINAL_ROOT}" \
-    || echo "warning: kept ${ORIGINAL_ROOT}; remove it by hand if it is no longer needed" >&2
+  git worktree remove "${ROOT_DIR}" \
+    || echo "warning: kept ${ROOT_DIR}; remove it by hand if it is no longer needed" >&2
   git worktree prune
 fi
 

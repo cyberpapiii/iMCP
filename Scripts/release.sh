@@ -56,7 +56,7 @@ Commands:
 Artifacts go to dist/ in the repository root, wherever this is run from.
 
 Environment:
-  VERSION           Required for bumping, commit, release, and upload
+  VERSION           Required for bump, publish, push-tags, release, and upload
   BUILD_NUMBER      Optional; used when bumping build number
   KEYCHAIN_PROFILE  Required for notarize
   RELEASE_REMOTE    Git remote for tags and releases (default: origin; upstream mattt/iMCP is refused)
@@ -93,7 +93,8 @@ resolve_built_app() {
 # An explicit or already-resolved APP_BUNDLE wins; a step run on its own
 # (notarize, staple, package) falls back to the exported app.
 require_app_bundle() {
-  if [[ ! -d "${APP_BUNDLE}" ]] && ! resolve_exported_app; then
+  [[ -n "${APP_BUNDLE}" ]] || resolve_exported_app || true
+  if [[ ! -d "${APP_BUNDLE}" ]]; then
     echo "Missing app bundle: ${APP_BUNDLE} (run export, or set APP_BUNDLE)" >&2
     exit 1
   fi
@@ -343,7 +344,7 @@ notarize() {
   require_keychain_profile
   ensure_dist_dir
   echo "Zipping for notarization: ${NOTARY_ZIP}"
-  ditto -c -k --keepParent "${APP_BUNDLE}" "${NOTARY_ZIP}"
+  build_zip "${APP_BUNDLE}" "${NOTARY_ZIP}"
   echo "Submitting to notarization"
   xcrun notarytool submit "${NOTARY_ZIP}" --wait --keychain-profile="${KEYCHAIN_PROFILE}"
 }
@@ -388,7 +389,6 @@ tag_current_commit() {
     echo "Missing release asset: ${release_zip_path}" >&2
     exit 1
   fi
-  validate_staple
   require_tag_free_or_at_head
   if git rev-parse --verify --quiet "refs/tags/${VERSION}" >/dev/null; then
     echo "Tag ${VERSION} already points at HEAD; resuming"

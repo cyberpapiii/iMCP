@@ -71,8 +71,6 @@ restore_app() {
   fi
 }
 
-# Armed before anything is paused. An interrupt between the first SIGSTOP and a
-# later trap would leave the app dead under a frozen watchdog.
 if [[ "$ISOLATED" == 1 ]]; then
   if ((${#passthrough[@]} > 0)) || [[ "$BUILD" == 0 ]]; then
     echo "Isolated runs require their own build and fixed build settings" >&2
@@ -83,6 +81,8 @@ if [[ "$ISOLATED" == 1 ]]; then
     -derivedDataPath "$IMCP_ROOT_DIR/.build/Fixtures" IMCP_TEST_SUFFIX=.fixture
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS=)
 elif [[ "${RUN_APP}" == "1" ]]; then
+  # Armed before anything is paused. An interrupt between the first SIGSTOP and
+  # a later trap would leave the app dead under a frozen watchdog.
   trap restore_app EXIT
   imcp_pause_relaunchers
   if [[ -n "$(imcp_app_pids)" ]]; then

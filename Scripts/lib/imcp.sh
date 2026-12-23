@@ -155,9 +155,9 @@ imcp_is_ready() {
   [[ -n "${endpoint_pid}" ]] && grep -qx "${endpoint_pid}" <<<"${pids}"
 }
 
-# Waits up to $1 seconds (default 30) for imcp_is_ready.
+# Waits up to 30 seconds for imcp_is_ready.
 imcp_wait_ready() {
-  local attempts=$(( ${1:-30} * 2 ))
+  local attempts=60
   while ((attempts-- > 0)); do
     imcp_is_ready && return 0
     sleep 0.5

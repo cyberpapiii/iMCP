@@ -10,11 +10,19 @@ CI_EXPERIMENTAL_SUFFIX=" (experimental)"
 
 # Reads `gh pr checks --json name,bucket` on stdin. Every check must be in the
 # `pass` bucket; a cancelled, skipped, failed, or pending one blocks the merge,
-# except an experimental one, which is printed as a warning instead. Prints
-# what did not pass to stderr and returns 1 when the merge is blocked.
+# except an experimental one, which is printed as a warning instead. Checks that
+# cannot be read block it too. Prints what did not pass to stderr and returns 1
+# when the merge is blocked.
 ci_checks_allow_merge() {
   local checks blocking experimental
   checks="$(cat)"
+  # `set -e` is off inside a caller's `if`, so a jq that fails must be caught
+  # here; past this point its input is known to be good.
+  if ! jq -e 'type == "array" and length > 0 and all(.[]; (.name | type) == "string" and (.bucket | type) == "string")' \
+    <<<"${checks}" >/dev/null; then
+    echo "error: could not read the CI checks" >&2
+    return 1
+  fi
   experimental="$(jq -r --arg suffix "${CI_EXPERIMENTAL_SUFFIX}" \
     '.[] | select(.bucket != "pass" and (.name | endswith($suffix))) | "\(.name): \(.bucket)"' \
     <<<"${checks}")"

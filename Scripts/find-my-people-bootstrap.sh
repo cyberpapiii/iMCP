@@ -74,8 +74,7 @@ case "${MODE}" in
     ;;
   capture)
     preflight
-    PID="$(/usr/bin/pgrep -x findmylocateagent)"
-    /usr/bin/python3 - "${PID}" "${ROOT}/Scripts/find_my_people_key.py" "${HANDOFF}" "${ENVELOPE}" \
+    /usr/bin/python3 - "${PIDS[0]}" "${ROOT}/Scripts/find_my_people_key.py" "${HANDOFF}" "${ENVELOPE}" \
       "${CAPTURE_TIMEOUT_SECONDS}" <<'PY'
 import os
 import shlex

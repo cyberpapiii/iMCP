@@ -37,6 +37,14 @@ expect block "a pending required check" \
   "[${pinned},{\"name\":\"Lint scripts\",\"bucket\":\"pending\"}]"
 expect block "the marker only counts as a suffix" \
   "[{\"name\":\"Build (experimental) on macOS 26\",\"bucket\":\"cancel\"},${release}]"
+expect block "no output from gh" ""
+expect block "output that is not JSON" "HTTP 502"
+expect block "no checks at all" "[]"
+expect block "a check without a result" '[{"name":"Lint scripts"}]'
+# shellcheck disable=SC2329 # ci_checks_allow_merge calls it
+jq() { return 127; }
+expect block "jq is missing" "[${pinned},${release}]"
+unset -f jq
 
 # The suffix is only a marker if ci.yml writes it.
 workflow="$(dirname "${BASH_SOURCE[0]}")/../../.github/workflows/ci.yml"
