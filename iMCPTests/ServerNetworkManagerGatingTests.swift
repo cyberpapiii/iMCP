@@ -142,7 +142,7 @@ final class ServerNetworkManagerGatingTests: XCTestCase {
             listener: NetworkDiscoveryManager { throw NWError.posix(.EADDRINUSE) },
             pairedClients: PairedClientStore(storage: storage()),
             pairingCodes: PairingCodeIssuer(),
-            entries: [],
+            catalog: Result { try ToolCatalog(entries: []) },
             clock: .live,
             prompt: ApprovalPromptRecorder().prompt
         )

@@ -72,6 +72,8 @@ final class AppEnvironment {
     let pairedClients: PairedClientStore
     let locationData = LocationEnvironment.lifecycle
     let serverController: ServerController
+    /// The access picker's tools, marked by the switches as they are when asked.
+    let toolChoices: @MainActor () -> [ToolChoice]
     let appStatus: AppStatusModel
     let connectClient: SingleWindowPresenter<ConnectClientWindowController>
     let iCloudSignIn: ICloudSignInPresenter
@@ -97,23 +99,22 @@ final class AppEnvironment {
             clock: .live,
             pairingOutcomes: pairedClients.pairingOutcomes.eraseToAnyPublisher()
         )
+        let catalog = Result { try ToolCatalog(entries: host.entries) }
         serverController = ServerController(
             networkManager: ServerNetworkManager(
                 listener: host.listener,
                 pairedClients: pairedClients,
                 pairingCodes: pairingCodes,
-                entries: host.entries,
+                catalog: catalog,
                 clock: .live,
                 prompt: { request in await approvals.present(request) }
             ),
             entries: host.entries
         )
-        pairedClients.choices = { [weak serverController] in
-            guard let serverController else { return [] }
-            let enabled = serverController.enabledServiceIDs
-            let entries = serverController.serviceSwitches.map(\.entry)
-            return (try? ToolCatalog.definitions(from: entries).map { ToolChoice($0, enabled: enabled) }) ?? []
+        let toolChoices: @MainActor () -> [ToolChoice] = { [serverController] in
+            (try? catalog.get().choices(enabled: serverController.enabledServices)) ?? []
         }
+        self.toolChoices = toolChoices
         pairedClients.invalidate = { [weak network = serverController.networkManager] fingerprint in
             await network?.revoke(fingerprint)
         }
@@ -127,7 +128,8 @@ final class AppEnvironment {
             ConnectClientWindowController(
                 issuePairingCode: { pairingCodes.issue(access: $0) },
                 pairingCodeEvents: pairingCodes.events.eraseToAnyPublisher(),
-                pairedClients: pairedClients
+                pairedClients: pairedClients,
+                toolChoices: toolChoices
             )
         }
         let iCloudSignIn = ICloudSignInPresenter(session: iCloud, activation: host.activation)

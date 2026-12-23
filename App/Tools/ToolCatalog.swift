@@ -4,8 +4,6 @@ import OSLog
 
 struct ToolDefinition: Sendable {
     let kind: ServiceKind
-    let serviceID: String
-    let serviceName: String
     let localTool: Tool
     let mcpTool: MCP.Tool
 }
@@ -14,50 +12,39 @@ struct ToolDefinition: Sendable {
 /// Built once; which services are on is passed in with each request.
 struct ToolCatalog: Sendable {
     let definitions: [ToolDefinition]
+    /// The services with a tool that can run as a task.
+    let taskServices: Set<ServiceKind>
     private let byName: [String: ToolDefinition]
 
     init(entries: [ServiceEntry]) throws {
-        definitions = try Self.definitions(from: entries)
-        var byName: [String: ToolDefinition] = [:]
-        for definition in definitions {
-            let toolName = definition.localTool.name
-            if byName[toolName] != nil {
-                throw ToolFailure("Duplicate tool name in registry: \(toolName)")
-            } else {
-                byName[toolName] = definition
-            }
-        }
-        self.byName = byName
-    }
-
-    static func definitions(from entries: [ServiceEntry]) throws -> [ToolDefinition] {
-        var definitions: [ToolDefinition] = []
-        for entry in entries {
-            for tool in entry.service.callableTools(using: entry.activation) {
-                definitions.append(
-                    ToolDefinition(
-                        kind: entry.kind,
-                        serviceID: entry.id,
-                        serviceName: entry.name,
-                        localTool: tool,
-                        mcpTool: .init(
-                            name: tool.name,
-                            description: tool.description,
-                            inputSchema: try Value(encoding: tool.inputSchema),
-                            annotations: tool.annotations,
-                            execution: tool.supportsTasks ? .taskOptional : nil
-                        )
+        definitions = try entries.flatMap { entry in
+            try entry.service.callableTools(using: entry.activation).map { tool in
+                ToolDefinition(
+                    kind: entry.kind,
+                    localTool: tool,
+                    mcpTool: .init(
+                        name: tool.name,
+                        description: tool.description,
+                        inputSchema: try Value(encoding: tool.inputSchema),
+                        annotations: tool.annotations,
+                        execution: tool.supportsTasks ? .taskOptional : nil
                     )
                 )
             }
         }
-        return definitions
+        taskServices = Set(definitions.filter(\.localTool.supportsTasks).map(\.kind))
+        byName = try Dictionary(definitions.map { ($0.localTool.name, $0) }) { first, _ in
+            throw ToolFailure("Duplicate tool name in registry: \(first.localTool.name)")
+        }
     }
 
-    func contains(_ name: String) -> Bool { byName[name] != nil }
+    /// What the access picker offers: every tool, whether or not its service is on.
+    func choices(enabled: Set<ServiceKind>) -> [ToolChoice] {
+        definitions.map { ToolChoice($0, enabled: enabled.contains($0.kind)) }
+    }
 
-    func tools(enabled enabledServiceIDs: Set<String>, modern: Bool = false, tasks: Bool = false) -> [MCP.Tool] {
-        definitions.filter { enabledServiceIDs.contains($0.serviceID) }.map { definition in
+    func tools(enabled: Set<ServiceKind>, modern: Bool = false, tasks: Bool = false) -> [MCP.Tool] {
+        definitions.filter { enabled.contains($0.kind) }.map { definition in
             var listed = definition.mcpTool
             if !tasks { listed.execution = nil }
             if modern { listed.outputSchema = definition.localTool.output }
@@ -65,29 +52,22 @@ struct ToolCatalog: Sendable {
         }
     }
 
-    /// Unknown names and known-but-disabled services must not share a string.
-    func callable(named name: String, enabled enabledServiceIDs: Set<String>) throws -> ToolDefinition {
-        guard let definition = byName[name] else {
-            throw ToolFailure("Tool not found: \(name)")
-        }
-        guard enabledServiceIDs.contains(definition.serviceID) else {
-            throw ToolFailure("\(definition.serviceName) is off. Turn it on in the iMCP menu bar.")
+    /// Nil for an unknown name; throws for a tool whose service is off, so the
+    /// caller can tell the two apart.
+    func callable(named name: String, enabled: Set<ServiceKind>) throws -> ToolDefinition? {
+        guard let definition = byName[name] else { return nil }
+        guard enabled.contains(definition.kind) else {
+            throw ToolFailure("\(definition.kind.rawValue) is off. Turn it on in the iMCP menu bar.")
         }
         return definition
     }
 
     static func callResult(for result: ToolResult, structured: Bool = false) -> CallTool.Result {
         switch result {
-        case .binary(let mimeType, let data) where mimeType.hasPrefix("audio/"):
-            return CallTool.Result(
-                content: [.audio(data, mimeType: mimeType)],
-                isError: false
-            )
-        case .binary(let mimeType, let data) where mimeType.hasPrefix("image/"):
-            return CallTool.Result(
-                content: [.image(data, mimeType: mimeType)],
-                isError: false
-            )
+        case .audio(let mimeType, let data):
+            return CallTool.Result(content: [.audio(data, mimeType: mimeType)], isError: false)
+        case .image(let format, let data):
+            return CallTool.Result(content: [.image(data, mimeType: format.mimeType)], isError: false)
         case .json(let data):
             if structured {
                 guard let value = try? JSONDecoder().decode(Value.self, from: data), case .object = value else {
@@ -104,21 +84,13 @@ struct ToolCatalog: Sendable {
                 content: [.text(encoded.text)],
                 isError: encoded.isError
             )
-        case .binary:
-            return CallTool.Result(
-                content: [.text("Unsupported binary result")],
-                isError: true
-            )
         }
     }
 
-    /// What a failed call sends back. Only `ClientFacingError` text crosses;
-    /// the rest stays in the log.
-    static func errorResult(for error: Error, toolName: String) -> CallTool.Result {
-        let kind =
-            error is ToolInputError
-            ? "invalid_input"
-            : error is ExecutionBudget.Busy ? "busy" : error is CancellationError ? "cancelled" : "execution"
+    /// What a failed call sends back: `ClientFacingError` text or the generic
+    /// message, and the error's kind. The log gets the kind alone.
+    static func errorResult(for error: Error) -> CallTool.Result {
+        let kind = ToolErrorKind(error).rawValue
         Logger.server.error("Tool failed: \(kind, privacy: .public)")
         return CallTool.Result(
             content: [.text(sanitizedToolErrorMessage(for: error))],
@@ -127,7 +99,6 @@ struct ToolCatalog: Sendable {
         )
     }
 
-    /// Non-UTF-8 JSON is an error.
     static func jsonText(from data: Data) -> (text: String, isError: Bool) {
         if let text = String(data: data, encoding: .utf8) {
             return (text, false)

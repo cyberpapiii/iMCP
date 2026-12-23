@@ -79,7 +79,6 @@ final class PairedClientStore: ObservableObject {
         }
     }
 
-    var choices: () -> [ToolChoice] = { [] }
     var invalidate: (@Sendable (String?) async -> Void)?
 
     nonisolated func pairedList(within deadline: Duration) async -> [PairedClient]? {

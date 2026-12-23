@@ -165,7 +165,6 @@ final class AppStatusTests: XCTestCase {
         AppStatusModel(
             sources: AppStatusModel.Sources(
                 switches: { switches },
-                locationEnabled: { false },
                 iCloud: { _ in ICloudStatus.report(state: .signedOut, lastRenewedAt: nil) },
                 pairedClientCount: { 1 },
                 fullDiskAccessGranted: fullDiskAccessGranted,

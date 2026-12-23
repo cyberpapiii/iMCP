@@ -12,15 +12,15 @@ final class ToolResultTests: XCTestCase {
             arguments: [],
             annotations: .init(title: "Image Tool", readOnlyHint: true)
         ) { _ in
-            ToolResult.binary(mimeType: "image/png", data: imageData)
+            ToolResult.image(.png, imageData)
         }
 
         let result = try await tool([:])
 
-        guard case .binary(let mimeType, let data) = result else {
-            return XCTFail("Expected binary tool result")
+        guard case .image(let format, let data) = result else {
+            return XCTFail("Expected an image tool result")
         }
-        XCTAssertEqual(mimeType, "image/png")
+        XCTAssertEqual(format, .png)
         XCTAssertEqual(data, imageData)
     }
 

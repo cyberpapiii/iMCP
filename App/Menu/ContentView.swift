@@ -11,9 +11,9 @@ struct ContentView: View {
     let guidance: GuidanceRouter
 
     var body: some View {
-        let enabledIDs = serverController.enabledServiceIDs
+        let enabledServices = serverController.enabledServices
         let isServerEnabled = serverController.isServerEnabled
-        let locationIsEnabled = serverController.isLocationEnabled
+        let locationIsEnabled = enabledServices.contains(.location)
         let troubledRows = appStatus.status.rowsNeedingOwner
         let serviceAccess = appStatus.status.serviceAccess
 
@@ -46,7 +46,7 @@ struct ContentView: View {
                     inset(Divider())
                         .padding(.bottom, Spacing.xs)
 
-                    // The tiles take `enabledIDs` and `serviceAccess` from
+                    // The tiles take `enabledServices` and `serviceAccess` from
                     // outside the closure. The configs are cached, so a closure
                     // that captures nothing new makes this `ForEach` identical
                     // to the last one and SwiftUI never asks it for the tiles
@@ -61,7 +61,7 @@ struct ContentView: View {
                         ForEach(serverController.serviceSwitches) { config in
                             ServiceToggleView(
                                 config: config,
-                                isOn: enabledIDs.contains(config.id),
+                                isOn: enabledServices.contains(config.id),
                                 isActivated: serviceAccess[config.id],
                                 guidance: guidance
                             )

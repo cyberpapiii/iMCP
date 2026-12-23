@@ -64,7 +64,7 @@ struct ServiceToggleView: View {
     }
 
     private var icon: some View {
-        Image(systemName: config.presentation.iconName)
+        Image(systemName: config.entry.kind.presentation.iconName)
             .resizable()
             .scaledToFit()
             .foregroundColor(isOn ? .white : .primary.opacity(0.7))
@@ -96,7 +96,7 @@ struct ServiceToggleView: View {
 
     private var iconTint: Color {
         isOn
-            ? config.presentation.color
+            ? config.entry.kind.presentation.color
             : Color(NSColor.controlColor).opacity(colorScheme == .dark ? 0.8 : 0.2)
     }
 }

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @ObservedObject var appStatus: AppStatusModel
     let iCloud: ICloudSession
     let pairedClients: PairedClientStore
+    let toolChoices: @MainActor () -> [ToolChoice]
     let locationData: LocationDataLifecycle
     let showConnectClient: @MainActor () -> Void
     let showLocationWindow: @MainActor () -> Void
@@ -184,7 +185,11 @@ struct SettingsView: View {
                 guidance: guidance
             )
         case .clients:
-            ClientsSettingsView(pairedClientStore: pairedClients, showConnectClient: showConnectClient)
+            ClientsSettingsView(
+                pairedClientStore: pairedClients,
+                toolChoices: toolChoices,
+                showConnectClient: showConnectClient
+            )
         case .location:
             Form {
                 Section {
@@ -200,7 +205,10 @@ struct SettingsView: View {
                             .glassButtonStyle()
                     }
                 }
-                LocationSettingsSections(locationEnabled: serverController.isLocationEnabled, lifecycle: locationData)
+                LocationSettingsSections(
+                    locationEnabled: serverController.enabledServices.contains(.location),
+                    lifecycle: locationData
+                )
             }
             .formStyle(.grouped)
         case .about:
@@ -414,10 +422,10 @@ struct PermissionsSettingsView: View {
         // Each `isEnabled` is a read from storage, so the switches are read
         // once here and the rows are handed the answer. A row that read its
         // own would not be asked again when one flips in the menu.
-        let enabledIDs = serverController.enabledServiceIDs
+        let enabledServices = serverController.enabledServices
         let status = appStatus.status
         let serviceStatus = { (config: ServiceSwitch) in
-            enabledIDs.contains(config.id)
+            enabledServices.contains(config.id)
                 ? ServicePermissionStatus(granted: status.serviceAccess[config.id]) : .notEnabled
         }
         let fullDiskAccess = ServicePermissionStatus(granted: status.fullDiskAccessGranted)
@@ -534,8 +542,8 @@ private struct ServicePermissionRow: View {
 
     var body: some View {
         PermissionRow(
-            systemName: config.presentation.iconName,
-            color: config.presentation.color,
+            systemName: config.entry.kind.presentation.iconName,
+            color: config.entry.kind.presentation.color,
             title: config.name,
             status: status
         ) {
@@ -723,6 +731,7 @@ struct AboutSettingsView: View {
 
 struct ClientsSettingsView: View {
     @ObservedObject var pairedClientStore: PairedClientStore
+    let toolChoices: @MainActor () -> [ToolChoice]
     let showConnectClient: @MainActor () -> Void
     @State private var editing: PairedClient?
     @State private var draft: ClientAccess = .readOnly
@@ -789,7 +798,7 @@ struct ClientsSettingsView: View {
         .sheet(item: $editing) { client in
             VStack(alignment: .leading, spacing: 16) {
                 Text(client.label).font(.headline)
-                ClientAccessPicker(access: $draft, options: pairedClientStore.choices())
+                ClientAccessPicker(access: $draft, options: toolChoices())
                 Text("Saving disconnects this key so the new access applies on reconnect.").font(.callout)
                 if saveFailed {
                     Text("Access could not be saved. Reopen the client and try again.").foregroundStyle(.red)

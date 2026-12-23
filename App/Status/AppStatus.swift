@@ -77,10 +77,10 @@ struct AppStatus: Equatable {
     /// every service that is on and needs it reaching its database through
     /// the file it was given. Nil until the first check finishes.
     var fullDiskAccessGranted: Bool?
-    /// Whether each service that is on can reach its data, by service ID.
+    /// Whether each service that is on can reach its data.
     /// The menu badge, the Settings rows, and `fullDiskAccessGranted` all
     /// read this one answer. A service with no entry is still being checked.
-    var serviceAccess: [String: Bool] = [:]
+    var serviceAccess: [ServiceKind: Bool] = [:]
     /// The services that are on and need Full Disk Access.
     var fullDiskAccessNames: [String] = []
     /// Every service that would need it, on or off.

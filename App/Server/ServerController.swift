@@ -11,7 +11,7 @@ final class ServerController: ObservableObject {
     private let defaults: UserDefaults
     /// The tail of the chain that applies changes in order.
     private var pendingWork: Task<Void, Never>?
-    private var appliedServiceIDs: Set<String> = []
+    private var appliedServices: Set<ServiceKind> = []
 
     /// The menu's master switch.
     @Published var isServerEnabled: Bool {
@@ -35,11 +35,7 @@ final class ServerController: ObservableObject {
         }
     }()
 
-    var enabledServiceIDs: Set<String> { Set(serviceSwitches.filter(\.isEnabled).map(\.id)) }
-
-    var isLocationEnabled: Bool {
-        serviceSwitches.contains { $0.entry.kind == .location && $0.isEnabled }
-    }
+    var enabledServices: Set<ServiceKind> { Set(serviceSwitches.filter(\.isEnabled).map(\.id)) }
 
     /// `entries` are the services whose lifecycle follows their switches.
     init(networkManager: ServerNetworkManager, entries: [ServiceEntry], defaults: UserDefaults = .standard) {
@@ -106,11 +102,11 @@ final class ServerController: ObservableObject {
 
     /// The snapshot is taken now, at the write, and applied in its turn.
     private func applyServiceEnablement() {
-        let enabled = enabledServiceIDs
+        let enabled = enabledServices
         enqueue { [weak self] in
-            guard let self, enabled != self.appliedServiceIDs else { return }
-            let previous = self.appliedServiceIDs
-            self.appliedServiceIDs = enabled
+            guard let self, enabled != self.appliedServices else { return }
+            let previous = self.appliedServices
+            self.appliedServices = enabled
             await self.networkManager.updateEnabledServices(enabled)
             for entry in self.entries {
                 let id = entry.id

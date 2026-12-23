@@ -212,7 +212,7 @@ extension XCTestCase {
             listener: nil,
             pairedClients: pairedClients,
             pairingCodes: pairingCodes,
-            entries: [],
+            catalog: Result { try ToolCatalog(entries: []) },
             clock: clock,
             pairedLookup: pairedLookup,
             prompt: prompt

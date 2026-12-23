@@ -7,14 +7,39 @@ import Foundation
 protocol ClientFacingError: LocalizedError {}
 
 /// Tool errors routinely wrap filesystem paths, SQLite messages, and NSError
-/// domains. None of that belongs on the wire to an MCP client. The detail
-/// stays in the server-side log, and this function is the one place that
-/// decides what crosses the trust boundary.
+/// domains. None of that belongs on the wire to an MCP client. This function
+/// is the one place that decides what crosses the trust boundary; the log
+/// records only the error's `ToolErrorKind`.
 func sanitizedToolErrorMessage(
     for error: Error,
     fallback: String = "Tool execution failed. See iMCP logs for details."
 ) -> String {
     (error as? ClientFacingError)?.errorDescription ?? fallback
+}
+
+/// How a failed call is classified, for the client and for `ToolMetrics`. The
+/// raw values are wire strings.
+enum ToolErrorKind: String {
+    case invalidInput = "invalid_input"
+    case busy
+    case cancelled
+    case execution
+
+    init(_ error: Error) {
+        switch error {
+        case is ToolInputError: self = .invalidInput
+        case is ToolBusy: self = .busy
+        case is CancellationError: self = .cancelled
+        default: self = .execution
+        }
+    }
+}
+
+/// The call was refused before it started because too much work is running.
+struct ToolBusy: ClientFacingError {
+    var errorDescription: String? {
+        "iMCP is busy. This call did not start. Retry after an outstanding call finishes."
+    }
 }
 
 /// An argument the caller can fix. The message names what was missing or

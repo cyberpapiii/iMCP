@@ -335,7 +335,7 @@ final class PhotoService: Service {
             }
             requestID.withLock { $0 = id }
         }
-        return ToolResult.binary(mimeType: ImageFormat.jpeg.mimeType, data: jpegData)
+        return ToolResult.image(.jpeg, jpegData)
     }
 
     private static let placeNameCache = PlaceNameCache()

@@ -51,6 +51,7 @@ struct App: SwiftUI.App {
                 appStatus: environment.appStatus,
                 iCloud: environment.iCloud,
                 pairedClients: environment.pairedClients,
+                toolChoices: environment.toolChoices,
                 locationData: environment.locationData,
                 showConnectClient: environment.connectClient.show,
                 showLocationWindow: environment.locationWindow.show,

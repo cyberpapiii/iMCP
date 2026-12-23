@@ -32,7 +32,7 @@ final class AgentWorkloadTests: XCTestCase {
     ) async -> ServerNetworkManager {
         let entry = ServiceEntry(
             service: FixtureService(taskMode: taskMode),
-            kind: taskMode ? .shortcuts : .utilities,
+            kind: .utilities,
             enabledKey: "unused",
             defaultEnabled: true
         )
@@ -51,7 +51,7 @@ final class AgentWorkloadTests: XCTestCase {
             listener: nil,
             pairedClients: store ?? PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage),
             pairingCodes: PairingCodeIssuer(),
-            entries: entries,
+            catalog: Result { try ToolCatalog(entries: entries) },
             clock: .live,
             prompt: prompt.prompt
         )
@@ -427,7 +427,7 @@ extension AgentWorkloadTests {
     }
 
     func testLocalReadProfileRequiresReview() throws {
-        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.includingWeather)
+        let definitions = try ToolCatalog(entries: ServiceRegistry.includingWeather).definitions
         let reads = definitions.filter { ClientAccess.readOnly.permits($0.localTool.name) }
         XCTAssertEqual(Set(reads.map { $0.localTool.name }), ClientAccess.localReads)
         for definition in reads {

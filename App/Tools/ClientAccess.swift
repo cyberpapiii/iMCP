@@ -36,9 +36,9 @@ struct ToolChoice: Equatable, Sendable {
     let detail: String
     let enabled: Bool
 
-    init(_ tool: ToolDefinition, enabled: Set<String>) {
+    init(_ tool: ToolDefinition, enabled: Bool) {
         name = tool.localTool.name
-        self.enabled = enabled.contains(tool.serviceID)
+        self.enabled = enabled
         if tool.kind == .capture {
             detail = "Live capture"
         } else if ClientAccess.localReads.contains(name) {
