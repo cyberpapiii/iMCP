@@ -116,19 +116,20 @@ enum LocationTimelineItems {
         case street(String)
         /// Looked up, and Maps had no street for it.
         case unknown
+
+        var text: String {
+            switch self {
+            case .street(let street): street
+            case .unknown: "No street address"
+            }
+        }
     }
 
     /// A named place's second line: its street and how far its name reaches.
     /// `address` is nil while the street is being looked up; the line then
     /// holds its room and is drawn as a placeholder.
     static func placeDetail(address: PlaceAddress?, radiusMeters: Double) -> String {
-        let street: String
-        switch address {
-        case .street(let found): street = found
-        case .unknown: street = "No street address"
-        case nil: street = "Looking up the address"
-        }
-        return "\(street) · \(wholeMeters(radiusMeters)) m radius"
+        "\(address?.text ?? "Looking up the address") · \(wholeMeters(radiusMeters)) m radius"
     }
 
     /// What "Copy Coordinates" puts on the clipboard.

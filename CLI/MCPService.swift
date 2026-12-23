@@ -226,6 +226,7 @@ actor MCPService: Service {
                         loopbackInspection: loopbackInspection
                     )
                     log.error("\(notice)")
+                    // An uncancelled NWBrowser keeps running, one more for each retry.
                     browser.cancel()
                     continuation.resume(throwing: MCPError.internalError(notice))
                 }

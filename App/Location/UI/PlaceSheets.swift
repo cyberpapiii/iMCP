@@ -279,15 +279,9 @@ struct AddPlaceSheet: View {
 
         init(place: NamedPlace, address: LocationTimelineItems.PlaceAddress?) {
             title = place.name
-            switch address {
-            case .street(let street): self.address = street
-            case .unknown: self.address = "No street address"
-            case nil:
-                self.address = LocationTimelineItems.coordinatesText(
-                    latitude: place.latitude,
-                    longitude: place.longitude
-                )
-            }
+            self.address =
+                address?.text
+                ?? LocationTimelineItems.coordinatesText(latitude: place.latitude, longitude: place.longitude)
             latitude = place.latitude
             longitude = place.longitude
         }
