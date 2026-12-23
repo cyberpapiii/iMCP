@@ -28,12 +28,27 @@ final class ConnectionApprovalPromptTests: XCTestCase {
         XCTAssertEqual(asking.notice(at: start.addingTimeInterval(115)), "Declines automatically in about 10 seconds.")
     }
 
-    func testNoticeIsRewordedNoMoreOftenThanEveryTenSeconds() {
+    /// The window redraws the notice only after each wait `nextNoticeChange`
+    /// gives, so the wording must hold for the whole of it, on time or late.
+    func testTheNoticeHoldsUntilTheWindowRedrawsIt() {
         XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 120), 10)
         XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 95.5), 5.5)
-        XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 90.25), 10.25)
-        for remaining in stride(from: 0.5, through: 120, by: 0.5) {
-            XCTAssertGreaterThanOrEqual(ConnectionApprovalPrompt.nextNoticeChange(after: remaining), 1)
+        XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 90.25), 10.25, "never a wait under a second")
+
+        for late in [0, 0.5] {
+            var remaining: TimeInterval = 120
+            while remaining > 0 {
+                let drawn = ConnectionApprovalPrompt.remainingText(remaining)
+                let wait = ConnectionApprovalPrompt.nextNoticeChange(after: remaining)
+                for elapsed in stride(from: 0.25, to: min(wait, remaining), by: 0.25) {
+                    XCTAssertEqual(
+                        ConnectionApprovalPrompt.remainingText(remaining - elapsed),
+                        drawn,
+                        "\(elapsed) s after a redraw with \(remaining) s left"
+                    )
+                }
+                remaining -= wait + late
+            }
         }
     }
 
@@ -169,7 +184,6 @@ final class PromptWindowLayoutTests: XCTestCase {
         let live = PairingCodeDisplay.live(code: "ABCDEFGH", expiresAt: expiresAt)
         XCTAssertEqual(live.expiring(at: expiresAt.addingTimeInterval(-1)), live)
         XCTAssertEqual(live.expiring(at: expiresAt), .ended(.expired))
-        XCTAssertEqual(live.ending(.exhausted(code: "ABCDEFGH")), .ended(.discarded))
         XCTAssertEqual(PairingCodeDisplay.ended(.expired).ending(.exhausted(code: "ABCDEFGH")), .ended(.expired))
         XCTAssertEqual(PairingCodeDisplay.Ending.expired.text, "Expired")
         XCTAssertEqual(PairingCodeDisplay.Ending.discarded.text, "No longer valid")

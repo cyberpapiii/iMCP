@@ -1,4 +1,3 @@
-import MapKit
 import XCTest
 
 @testable import iMCP

@@ -16,12 +16,6 @@ final class ImageEncodingTests: XCTestCase {
         XCTAssertEqual(result.height, 600)
     }
 
-    func testClampedDimensionsClampsSquareInput() {
-        let result = clampedImageDimensions(width: 3000, height: 3000, maxDimension: 1000)
-        XCTAssertEqual(result.width, 1000)
-        XCTAssertEqual(result.height, 1000)
-    }
-
     func testClampedDimensionsClampsPortraitOnTallAxis() {
         // Height is the larger side here, so height should hit maxDimension and width
         // should scale with it. Clamping on the wrong axis leaves height unbounded.

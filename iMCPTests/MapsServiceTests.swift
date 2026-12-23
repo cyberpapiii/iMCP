@@ -11,12 +11,6 @@ final class MapsServiceTests: XCTestCase {
         XCTAssertEqual(MKPointOfInterestCategory.names.name(of: .gasStation), "gas")
     }
 
-    func testMapsTimeoutIsClientFacing() {
-        let error: Error = MapsError.timedOut
-        XCTAssertTrue(error is ClientFacingError)
-        XCTAssertFalse((error as? ClientFacingError)?.errorDescription?.isEmpty ?? true)
-    }
-
     func testUnknownTransportModeIsRejectedNotRoutedByCar() throws {
         let transport = ToolArgument<MapsTransportMode>.choice("transportType", default: .automobile)
         XCTAssertEqual(try transport([:]), .automobile)
@@ -36,10 +30,8 @@ final class MapsServiceTests: XCTestCase {
         let any = sanitizedToolErrorMessage(for: MapsError.noRoute(mode: "any"))
         XCTAssertTrue(any.contains("any mode of travel"))
 
-        XCTAssertNotEqual(
-            sanitizedToolErrorMessage(for: MapsError.routingUnavailable),
-            sanitizedToolErrorMessage(for: NSError(domain: "x", code: 1))
-        )
+        XCTAssertTrue(sanitizedToolErrorMessage(for: MapsError.routingUnavailable).contains("temporarily unavailable"))
+        XCTAssertTrue(sanitizedToolErrorMessage(for: MapsError.timedOut).contains("did not answer in time"))
     }
 
     /// A placemark failure is a different problem than a missing route, so it

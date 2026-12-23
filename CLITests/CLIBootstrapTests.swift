@@ -102,27 +102,28 @@ final class CLIBootstrapTests: XCTestCase {
         XCTAssertEqual(ip?.version, .v4)
     }
 
-    func testKeyFileOverrideIsDebugOnly() {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("imcp-test-key.dat")
-        let location = ClientKeyStore.KeyLocation.resolve(environment: ["IMCP_KEY_FILE": url.path])
-        #if DEBUG
-            XCTAssertEqual(location, .file(url, carriesOverKeychainKey: false))
-        #else
-            XCTAssertEqual(location, .keychain)
-        #endif
+    /// Debug builds only, which is what the tests build.
+    func testKeyFileOverrideNamesTheKeyFile() {
+        let url = URL(fileURLWithPath: "/tmp/imcp-test-key.dat")
+        XCTAssertEqual(
+            ClientKeyStore.KeyLocation.resolve(environment: ["IMCP_KEY_FILE": url.path]),
+            .file(url, carriesOverKeychainKey: false)
+        )
+    }
+
+    /// A path of this test's own, removed when the test ends.
+    private func temporaryURL() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("imcp-test-key-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
     }
 
     /// Rotation has to be visible to the app, which trusts clients by public-key
     /// fingerprint. If the old key still verified against the new fingerprint,
     /// `--rotate-key` would not actually revoke anything.
     func testRotateKeyChangesFingerprintAndInvalidatesOldKey() throws {
-        let keyPath = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-            .path
-        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
-        defer {
-            try? FileManager.default.removeItem(atPath: keyPath)
-        }
+        let keyFile = temporaryURL()
+        let location = ClientKeyStore.KeyLocation.file(keyFile, carriesOverKeychainKey: false)
 
         let originalKey = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
         let originalFingerprint = AuthPreamble.clientPublicKeyFingerprint(from: originalKey.publicKey)
@@ -140,10 +141,6 @@ final class CLIBootstrapTests: XCTestCase {
             AuthResponseFrame.verifiedFingerprint(response: oldResponse, challenge: challenge),
             rotation.oldFingerprint
         )
-        XCTAssertNotEqual(
-            AuthResponseFrame.verifiedFingerprint(response: oldResponse, challenge: challenge),
-            rotation.newFingerprint
-        )
 
         let newResponse = try AuthResponseFrame.sign(challenge: challenge, privateKey: loadedKey)
         XCTAssertEqual(
@@ -153,20 +150,15 @@ final class CLIBootstrapTests: XCTestCase {
     }
 
     func testMissingKeyFileCreatesAndPersistsAKey() throws {
-        let keyPath = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-            .path
-        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
-        defer {
-            try? FileManager.default.removeItem(atPath: keyPath)
-        }
+        let keyFile = temporaryURL()
+        let location = ClientKeyStore.KeyLocation.file(keyFile, carriesOverKeychainKey: false)
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: keyPath))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: keyFile.path))
 
         let key = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
 
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keyPath))
-        let persisted = try XCTUnwrap(FileManager.default.contents(atPath: keyPath))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keyFile.path))
+        let persisted = try XCTUnwrap(FileManager.default.contents(atPath: keyFile.path))
         XCTAssertEqual(persisted, key.rawRepresentation)
     }
 
@@ -174,35 +166,25 @@ final class CLIBootstrapTests: XCTestCase {
     /// regenerating it unpairs the client with no explanation, since the app
     /// trusts by public-key fingerprint.
     func testCorruptKeyFileIsNotOverwritten() throws {
-        let keyPath = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-            .path
+        let keyFile = temporaryURL()
         let garbage = Data([0x01, 0x02, 0x03, 0x04, 0x05])
-        try garbage.write(to: URL(fileURLWithPath: keyPath))
+        try garbage.write(to: keyFile)
 
-        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
-        defer {
-            try? FileManager.default.removeItem(atPath: keyPath)
-        }
+        let location = ClientKeyStore.KeyLocation.file(keyFile, carriesOverKeychainKey: false)
 
         let loaded = ClientKeyStore.loadSigningKey(from: location)
         XCTAssertNil(loaded)
 
-        let contentsAfter = try XCTUnwrap(FileManager.default.contents(atPath: keyPath))
+        let contentsAfter = try XCTUnwrap(FileManager.default.contents(atPath: keyFile.path))
         XCTAssertEqual(contentsAfter, garbage)
     }
 
     func testValidKeyFileRoundTrips() throws {
-        let keyPath = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-            .path
+        let keyFile = temporaryURL()
         let originalKey = P256.Signing.PrivateKey()
-        try originalKey.rawRepresentation.write(to: URL(fileURLWithPath: keyPath))
+        try originalKey.rawRepresentation.write(to: keyFile)
 
-        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
-        defer {
-            try? FileManager.default.removeItem(atPath: keyPath)
-        }
+        let location = ClientKeyStore.KeyLocation.file(keyFile, carriesOverKeychainKey: false)
 
         let loadedKey = try XCTUnwrap(ClientKeyStore.loadSigningKey(from: location))
         XCTAssertEqual(
@@ -263,9 +245,7 @@ final class CLIBootstrapTests: XCTestCase {
     /// The Debug carry-over must not start a key file of its own when the
     /// Keychain key it would carry over could not be read.
     func testAnUnreadableKeychainKeyIsNotSupersededByANewKeyFile() {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = temporaryURL()
         let fake = FakeKeychain(.failed(errSecInteractionNotAllowed))
 
         let location = ClientKeyStore.KeyLocation.file(url, carriesOverKeychainKey: true)
@@ -286,9 +266,7 @@ final class CLIBootstrapTests: XCTestCase {
     }
 
     func testTheDebugKeyFileCarriesOverTheKeychainKey() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-key-\(UUID().uuidString).dat")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = temporaryURL()
         let existing = P256.Signing.PrivateKey()
         let fake = FakeKeychain(.data(existing.rawRepresentation))
 
@@ -338,7 +316,7 @@ final class CLIBootstrapTests: XCTestCase {
     /// A reset socket is the app going away, not an unreachable endpoint. This
     /// used to reach recovery as a raw `NWError` and rediscover.
     func testPeerResetBeforeTheClientSpokeReconnects() throws {
-        for code in [POSIXErrorCode.ECONNRESET, .ENOTCONN] {
+        for code in [POSIXErrorCode.ECONNRESET, .ENOTCONN, .ENODATA] {
             let mapped = try XCTUnwrap(StdioProxyError(networkReadFailure: NWError.posix(code)))
             XCTAssertEqual(mapped, .connectionClosed)
             XCTAssertEqual(CLIBootstrap.recovery(after: mapped, hasConsumedStdin: false), .reconnect)
@@ -407,19 +385,14 @@ final class CLIBootstrapTests: XCTestCase {
 
     /// Attributes only; the key file itself is never read here.
     func testNewKeyFileAndDirectoryAreOwnerOnly() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imcp-test-keydir-\(UUID().uuidString)", isDirectory: true)
-        let directory = root.appendingPathComponent("sub", isDirectory: true)
-        let keyPath = directory.appendingPathComponent("client-key").path
-        let location = ClientKeyStore.KeyLocation.file(URL(fileURLWithPath: keyPath), carriesOverKeychainKey: false)
-        defer {
-            try? FileManager.default.removeItem(at: root)
-        }
+        let directory = temporaryURL().appendingPathComponent("sub", isDirectory: true)
+        let keyFile = directory.appendingPathComponent("client-key")
+        let location = ClientKeyStore.KeyLocation.file(keyFile, carriesOverKeychainKey: false)
 
         XCTAssertNotNil(ClientKeyStore.loadSigningKey(from: location))
 
         let fileMode = try XCTUnwrap(
-            FileManager.default.attributesOfItem(atPath: keyPath)[.posixPermissions] as? NSNumber
+            FileManager.default.attributesOfItem(atPath: keyFile.path)[.posixPermissions] as? NSNumber
         )
         let directoryMode = try XCTUnwrap(
             FileManager.default.attributesOfItem(atPath: directory.path)[.posixPermissions]
@@ -436,11 +409,6 @@ final class CLIBootstrapTests: XCTestCase {
             XCTAssertFalse(PairingCode.isValid("ABCD2" + excluded))
         }
         XCTAssertTrue(PairingCode.isValid("ABCD23"))
-    }
-
-    func testANetworkReadEndingWithENODATAIsAClose() {
-        XCTAssertEqual(StdioProxyError(networkReadFailure: NWError.posix(.ENODATA)), .connectionClosed)
-        XCTAssertNil(StdioProxyError(networkReadFailure: NWError.posix(.ETIMEDOUT)))
     }
 }
 

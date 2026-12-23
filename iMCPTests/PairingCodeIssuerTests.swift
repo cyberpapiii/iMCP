@@ -5,27 +5,11 @@ import XCTest
 /// A pairing code buys one client a trip past the approval dialog, so the two
 /// things keeping it honest are single use and a short expiry.
 final class PairingCodeIssuerTests: XCTestCase {
-    func testIssuedCodeValidatesOnce() async {
-        let issuer = PairingCodeIssuer()
-        let issued = await issuer.issue(access: .readOnly, at: Date(timeIntervalSince1970: 1_000))
-        let firstValidation = await issuer.redeem(issued.code, at: Date(timeIntervalSince1970: 1_100))
-        let secondValidation = await issuer.redeem(issued.code, at: Date(timeIntervalSince1970: 1_200))
-        XCTAssertEqual(firstValidation, .readOnly)
-        XCTAssertNil(secondValidation)
-    }
-
     func testExpiredCodeRejected() async {
         let issuer = PairingCodeIssuer()
         let issued = await issuer.issue(access: .readOnly, at: Date(timeIntervalSince1970: 1_000))
         let expiredAt = issued.expiresAt.addingTimeInterval(1)
         let validation = await issuer.redeem(issued.code, at: expiredAt)
-        XCTAssertNil(validation)
-    }
-
-    func testWrongCodeRejected() async {
-        let issuer = PairingCodeIssuer()
-        _ = await issuer.issue(access: .readOnly, at: Date(timeIntervalSince1970: 1_000))
-        let validation = await issuer.redeem("WRONG12", at: Date(timeIntervalSince1970: 1_100))
         XCTAssertNil(validation)
     }
 

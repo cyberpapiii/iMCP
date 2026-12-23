@@ -13,12 +13,12 @@ final class LoopbackClient: @unchecked Sendable {
     /// Fails the test instead of hanging if the app never answers.
     static let deadline: Duration = .seconds(5)
 
-    private let connection: NWConnection
+    let connection: NWConnection
     private var buffer = Data()
     private var nextID = 1
     private(set) var challenge: AuthChallengeFrame?
 
-    private init(connection: NWConnection) {
+    init(connection: NWConnection) {
         self.connection = connection
     }
 

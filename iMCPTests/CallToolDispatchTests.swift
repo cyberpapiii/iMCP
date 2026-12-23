@@ -17,9 +17,6 @@ final class CallToolDispatchTests: XCTestCase {
     func testEnabledToolIsCallable() throws {
         let callable = try catalog().callable(named: "utilities_beep", enabled: [.utilities])
         XCTAssertEqual(callable?.localTool.name, "utilities_beep")
-        let encoded = ToolCatalog.jsonText(from: Data("{\"ok\":true}".utf8))
-        XCTAssertEqual(encoded.text, "{\"ok\":true}")
-        XCTAssertFalse(encoded.isError)
     }
 
     func testOnlyEnabledServicesToolsAreListed() throws {
@@ -44,7 +41,11 @@ final class CallToolDispatchTests: XCTestCase {
         }
     }
 
-    func testNonUTF8JSONIsError() {
+    func testOnlyJSONThatIsNotUTF8IsAnError() {
+        let valid = ToolCatalog.jsonText(from: Data("{\"ok\":true}".utf8))
+        XCTAssertEqual(valid.text, "{\"ok\":true}")
+        XCTAssertFalse(valid.isError)
+
         let encoded = ToolCatalog.jsonText(from: Data([0xFF, 0xFE, 0xFD]))
         XCTAssertTrue(encoded.isError)
         XCTAssertNotEqual(encoded.text, "{}")
@@ -114,7 +115,6 @@ final class ToolSchemaHygieneTests: XCTestCase {
             XCTAssertNotNil(limit["maximum"], "\(name).limit has no maximum")
         }
     }
-
 }
 
 /// Clients decide what to run without asking from these hints, so each one
