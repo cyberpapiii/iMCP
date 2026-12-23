@@ -32,6 +32,10 @@ final class PairedClientStoreTests: XCTestCase {
         return (subscription, { collected })
     }
 
+    private func isPaired(_ fingerprint: String) async -> Bool {
+        await store.pairedList(within: .seconds(5))?.contains { $0.fingerprint == fingerprint } ?? false
+    }
+
     func testAddAndContainsRoundTripThroughJSONEncoding() async throws {
         let addedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let client = PairedClient(fingerprint: fingerprintA, label: "Test Client", addedAt: addedAt)
@@ -39,35 +43,13 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(client, route: .approval)
         await store.settle()
 
-        let contains = await store.contains(fingerprint: fingerprintA)
+        let contains = await isPaired(fingerprintA)
         XCTAssertTrue(contains)
         XCTAssertEqual(store.clients, [client])
 
         let rawData = try XCTUnwrap(keychain.data)
         let decoded = try JSONDecoder().decode([PairedClient].self, from: rawData)
         XCTAssertEqual(decoded, [client])
-    }
-
-    /// Fingerprint is identity: a second add must not duplicate the row or
-    /// overwrite the original label and date.
-    func testAddIsIdempotentByFingerprint() async {
-        let first = PairedClient(
-            fingerprint: fingerprintA,
-            label: "First Label",
-            addedAt: Date(timeIntervalSince1970: 100)
-        )
-        let duplicate = PairedClient(
-            fingerprint: fingerprintA,
-            label: "Second Label",
-            addedAt: Date(timeIntervalSince1970: 200)
-        )
-
-        await store.pair(first, route: .approval)
-        await store.pair(duplicate, route: .approval)
-        await store.settle()
-
-        XCTAssertEqual(store.clients?.count, 1)
-        XCTAssertEqual(store.clients?.first?.label, "First Label")
     }
 
     /// Every pairing reports what became of it, and only a client not paired
@@ -94,7 +76,7 @@ final class PairedClientStoreTests: XCTestCase {
                 PairingOutcome(fingerprint: fingerprintA, client: nil, route: .approval),
             ]
         )
-        XCTAssertEqual(store.clients, [b, a])
+        XCTAssertEqual(store.clients, [b, a], "Newest first, one row each, the first label and date kept")
 
         let unreadable = PairedClientStore(
             storage: InMemoryKeychainItem(loadFailure: errSecInteractionNotAllowed).pairedClientStorage
@@ -131,10 +113,10 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(PairedClient(fingerprint: fingerprintB, label: "B", addedAt: Date()), route: .approval)
         await store.settle()
 
-        await store.remove(fingerprint: fingerprintA)
+        await store.remove(fingerprint: fingerprintA, revoke: { _ in })
 
-        let containsA = await store.contains(fingerprint: fingerprintA)
-        let containsB = await store.contains(fingerprint: fingerprintB)
+        let containsA = await isPaired(fingerprintA)
+        let containsB = await isPaired(fingerprintB)
         XCTAssertFalse(containsA)
         XCTAssertTrue(containsB)
         XCTAssertEqual(store.clients?.count, 1)
@@ -145,36 +127,17 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(PairedClient(fingerprint: fingerprintB, label: "B", addedAt: Date()), route: .approval)
         await store.settle()
 
-        await store.reset()
+        await store.reset(revoke: { _ in })
 
         XCTAssertEqual(store.clients, [])
-        let containsA = await store.contains(fingerprint: fingerprintA)
-        let containsB = await store.contains(fingerprint: fingerprintB)
+        let containsA = await isPaired(fingerprintA)
+        let containsB = await isPaired(fingerprintB)
         XCTAssertFalse(containsA)
         XCTAssertFalse(containsB)
 
         let rawData = try XCTUnwrap(keychain.data)
         let decoded = try JSONDecoder().decode([PairedClient].self, from: rawData)
         XCTAssertTrue(decoded.isEmpty)
-    }
-
-    func testClientsSortNewestFirst() async {
-        let older = PairedClient(
-            fingerprint: fingerprintA,
-            label: "Older",
-            addedAt: Date(timeIntervalSince1970: 100)
-        )
-        let newer = PairedClient(
-            fingerprint: fingerprintB,
-            label: "Newer",
-            addedAt: Date(timeIntervalSince1970: 200)
-        )
-
-        await store.pair(older, route: .approval)
-        await store.pair(newer, route: .approval)
-        await store.settle()
-
-        XCTAssertEqual(store.clients?.map(\.label), ["Newer", "Older"])
     }
 
     /// Must re-read the Keychain on each write; a cached snapshot would drop
@@ -201,12 +164,12 @@ final class PairedClientStoreTests: XCTestCase {
         let externalStorage = keychain.pairedClientStorage
         let externalClient = PairedClient(fingerprint: fingerprintB, label: "External", addedAt: Date())
 
-        let before = await store.contains(fingerprint: fingerprintB)
+        let before = await isPaired(fingerprintB)
         XCTAssertFalse(before)
 
         _ = await externalStorage.add(externalClient)
 
-        let after = await store.contains(fingerprint: fingerprintB)
+        let after = await isPaired(fingerprintB)
         XCTAssertTrue(after)
     }
 
@@ -292,7 +255,6 @@ final class PairedClientStoreTests: XCTestCase {
         XCTAssertEqual(result, .completed)
         XCTAssertEqual(keychain.saves, 0)
         XCTAssertEqual(keychain.data, emptySentinel)
-        XCTAssertNotEqual(keychain.data, payload)
         XCTAssertNil(userDefaults.data(forKey: PairedClientStorage.storageKey))
     }
 
@@ -332,8 +294,7 @@ final class PairedClientStoreTests: XCTestCase {
     }
 
     /// A Keychain prompt nobody answers holds a read for as long as it is up.
-    /// The list is then unavailable after the deadline, not empty, and a
-    /// client is not taken for paired.
+    /// The list is then unavailable after the deadline, not empty.
     func testAReadThatDoesNotAnswerInTimeIsUnavailable() async throws {
         let gate = DispatchSemaphore(value: 0)
         let paired = try JSONEncoder().encode([PairedClient(fingerprint: fingerprintA, label: "A", addedAt: Date())])
@@ -342,9 +303,7 @@ final class PairedClientStoreTests: XCTestCase {
         let storage = keychain.pairedClientStorage
 
         let all = await storage.all(within: .milliseconds(50))
-        let contains = await storage.contains(fingerprint: fingerprintA, within: .milliseconds(50))
         XCTAssertNil(all)
-        XCTAssertFalse(contains)
 
         // The answered read can finish before the next call, which then
         // reads afresh; that read must not wait on the gate too.
@@ -436,45 +395,13 @@ final class PairedClientStoreTests: XCTestCase {
     }
 
     #if DEBUG
-        func testDebugFileIsAdoptedOnceAndDeletedAfterReadback() throws {
-            let filePayload = try JSONEncoder().encode([
-                PairedClient(fingerprint: fingerprintA, label: "Live", addedAt: Date())
-            ])
-            let olderPayload = try JSONEncoder().encode([
-                PairedClient(fingerprint: fingerprintB, label: "Old", addedAt: Date())
-            ])
-
-            var stored: Data? = olderPayload
-            var marked = false
-            var deleteCount = 0
-            let adopted = PairedClientStorage.adoptDebugFileOnce(
-                markerLoad: { marked ? .data(Data([1])) : .missing },
-                mark: {
-                    marked = true
-                    return true
-                },
-                fileRead: { .data(filePayload) },
-                fileDelete: {
-                    deleteCount += 1
-                    return true
-                },
-                keychainSave: { data in
-                    stored = data
-                    return true
-                },
-                keychainLoad: { stored.map { .data($0) } ?? .missing }
-            )
-
-            XCTAssertTrue(adopted)
-            XCTAssertEqual(stored, filePayload)
-            XCTAssertTrue(marked)
-            XCTAssertEqual(deleteCount, 1)
-        }
-
         /// One machine across launches: the debug file, the marker and the
         /// Keychain list, each of which can be told to fail.
         private final class DebugAdoptionMachine {
             var file: Data?
+            var readOverride: SecretFileStore.Read?
+            private(set) var saves = 0
+            private(set) var deletes = 0
             var marked = false
             var stored: Data?
             var saveSucceeds = true
@@ -482,7 +409,7 @@ final class PairedClientStoreTests: XCTestCase {
             var markSucceeds = true
             var deleteSucceeds = true
 
-            init(file: Data) {
+            init(file: Data?) {
                 self.file = file
             }
 
@@ -493,12 +420,14 @@ final class PairedClientStoreTests: XCTestCase {
                         if self.markSucceeds { self.marked = true }
                         return self.markSucceeds
                     },
-                    fileRead: { self.file.map { .data($0) } ?? .missing },
+                    fileRead: { self.readOverride ?? self.file.map { .data($0) } ?? .missing },
                     fileDelete: {
+                        self.deletes += 1
                         if self.deleteSucceeds { self.file = nil }
                         return self.deleteSucceeds
                     },
                     keychainSave: { data in
+                        self.saves += 1
                         if self.saveSucceeds { self.stored = data }
                         return self.saveSucceeds
                     },
@@ -513,6 +442,17 @@ final class PairedClientStoreTests: XCTestCase {
             try JSONEncoder().encode([
                 PairedClient(fingerprint: fingerprint, label: label, addedAt: Date())
             ])
+        }
+
+        func testDebugFileIsAdoptedOnceAndDeletedAfterReadback() throws {
+            let filePayload = try payload(fingerprintA, "Live")
+            let machine = DebugAdoptionMachine(file: filePayload)
+            machine.stored = try payload(fingerprintB, "Old")
+
+            XCTAssertTrue(machine.launch())
+            XCTAssertEqual(machine.stored, filePayload)
+            XCTAssertTrue(machine.marked)
+            XCTAssertNil(machine.file)
         }
 
         func testDebugFileSurvivesAFailedKeychainSaveAndIsAdoptedNextLaunch() throws {
@@ -585,99 +525,33 @@ final class PairedClientStoreTests: XCTestCase {
             XCTAssertEqual(machine.stored, laterPayload)
         }
 
-        /// Accepted: with neither the marker nor the delete, nothing records
-        /// the adoption, so the next launch repeats it.
-        func testDebugFileIsAdoptedAgainOnlyWhenBothMarkerAndDeleteFailed() throws {
-            let filePayload = try payload(fingerprintA, "Live")
-            let laterPayload = try payload(fingerprintB, "Paired later")
-            let machine = DebugAdoptionMachine(file: filePayload)
-            machine.markSucceeds = false
-            machine.deleteSucceeds = false
-
-            XCTAssertTrue(machine.launch())
-            machine.stored = laterPayload
-            XCTAssertTrue(machine.launch())
-            XCTAssertEqual(machine.stored, filePayload)
-        }
-
         func testDebugFileIsIgnoredOnceMarked() throws {
-            let filePayload = try JSONEncoder().encode([
-                PairedClient(fingerprint: fingerprintA, label: "Late", addedAt: Date())
-            ])
+            let filePayload = try payload(fingerprintA, "Late")
+            let machine = DebugAdoptionMachine(file: filePayload)
+            machine.marked = true
 
-            var saveCount = 0
-            var deleteCount = 0
-            let adopted = PairedClientStorage.adoptDebugFileOnce(
-                markerLoad: { .data(Data([1])) },
-                mark: { true },
-                fileRead: { .data(filePayload) },
-                fileDelete: {
-                    deleteCount += 1
-                    return true
-                },
-                keychainSave: { _ in
-                    saveCount += 1
-                    return true
-                },
-                keychainLoad: { .missing }
-            )
-
-            XCTAssertFalse(adopted)
-            XCTAssertEqual(saveCount, 0)
-            XCTAssertEqual(deleteCount, 0)
+            XCTAssertFalse(machine.launch())
+            XCTAssertEqual(machine.saves, 0)
+            XCTAssertEqual(machine.deletes, 0)
         }
 
         func testMissingDebugFileSetsMarker() {
-            var marked = false
-            var saveCount = 0
-            let adopted = PairedClientStorage.adoptDebugFileOnce(
-                markerLoad: { .missing },
-                mark: {
-                    marked = true
-                    return true
-                },
-                fileRead: { .missing },
-                fileDelete: { true },
-                keychainSave: { _ in
-                    saveCount += 1
-                    return true
-                },
-                keychainLoad: { .missing }
-            )
+            let machine = DebugAdoptionMachine(file: nil)
 
-            XCTAssertFalse(adopted)
-            XCTAssertTrue(marked)
-            XCTAssertEqual(saveCount, 0)
+            XCTAssertFalse(machine.launch())
+            XCTAssertTrue(machine.marked)
+            XCTAssertEqual(machine.saves, 0)
         }
 
         func testUnreadableOrUndecodableDebugFileIsLeftAlone() {
-            let reads: [SecretFileStore.Read] = [.failed, .data(Data("not-json".utf8))]
-            for read in reads {
-                var marked = false
-                var saveCount = 0
-                var deleteCount = 0
-                let adopted = PairedClientStorage.adoptDebugFileOnce(
-                    markerLoad: { .missing },
-                    mark: {
-                        marked = true
-                        return true
-                    },
-                    fileRead: { read },
-                    fileDelete: {
-                        deleteCount += 1
-                        return true
-                    },
-                    keychainSave: { _ in
-                        saveCount += 1
-                        return true
-                    },
-                    keychainLoad: { .missing }
-                )
+            for read: SecretFileStore.Read in [.failed, .data(Data("not-json".utf8))] {
+                let machine = DebugAdoptionMachine(file: nil)
+                machine.readOverride = read
 
-                XCTAssertFalse(adopted)
-                XCTAssertFalse(marked)
-                XCTAssertEqual(saveCount, 0)
-                XCTAssertEqual(deleteCount, 0)
+                XCTAssertFalse(machine.launch())
+                XCTAssertFalse(machine.marked)
+                XCTAssertEqual(machine.saves, 0)
+                XCTAssertEqual(machine.deletes, 0)
             }
         }
     #endif

@@ -6,18 +6,11 @@ import XCTest
 /// (as it is in a test process): the timeline must describe its holes, and
 /// "now" must fall back to the last recorded position and say so.
 final class LocationTimelineToolTests: XCTestCase {
-    private var directory: URL!
     private var store: LocationHistoryStore!
-    private var session: ICloudSession!
     private let now = Date()
 
     override func setUp() async throws {
-        directory = temporaryDirectoryURL()
-        store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"), now: { self.now })
-        // A signed-out session of its own: the test host is the real app,
-        // whose shared session may be signed in to a real account.
-        let (storage, _) = storageInMemory()
-        session = await MainActor.run { ICloudSession(transport: ScriptedTransport(), storage: storage) }
+        store = temporaryHistoryStore(now: { [now] in now })
     }
 
     private func sample(
@@ -26,15 +19,10 @@ final class LocationTimelineToolTests: XCTestCase {
         longitude: Double = -74.9445,
         accuracy: Double = 15
     ) -> LocationSample {
-        LocationSample(
-            deviceID: "phone",
-            deviceName: "Rob's iPhone",
-            personName: "Rob",
-            isMe: true,
+        locationSample(
             latitude: latitude,
             longitude: longitude,
             accuracyMeters: accuracy,
-            positionType: "Wifi",
             timestamp: now.addingTimeInterval(-minutesAgo * 60)
         )
     }
@@ -42,11 +30,9 @@ final class LocationTimelineToolTests: XCTestCase {
     /// No address unless a test supplies one: Apple Maps answers or not by
     /// the network's mood, and a test must not depend on it.
     private func service(addresses: @escaping ReverseGeocoder.Loader = { _, _ in nil }) -> LocationService {
-        LocationService(
+        .testing(
             peopleReadiness: peopleSwitchedOff(),
             historyStore: store,
-            session: { [session] in session! },
-            sampler: LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil }),
             venueLookup: VenueLookup { _, _, _ in
                 [NearbyVenue(name: "Corner Deli", category: "store", meters: 22)]
             },
@@ -65,16 +51,36 @@ final class LocationTimelineToolTests: XCTestCase {
         now.addingTimeInterval(-minutesAgo * 60).formatted(.iso8601)
     }
 
-    func testCompactPages() async throws {
-        _ = try await store.record((1 ... 100).map { sample(minutesAgo: Double($0)) })
+    /// Compact rows are for a caller reading many positions: when and where,
+    /// and nothing that is the same on every row.
+    func testCompactHistoryKeepsOnlyWhenAndWhere() async throws {
+        _ = try await store.record([sample(minutesAgo: 5, latitude: 40.746_412_34)])
         let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })
-        let full = try await tool([:])
-        let compact = try await tool(["compact": .bool(true)])
-        guard case .json(let a) = full, case .json(let b) = compact else { return XCTFail() }
-        print("BENCH history bytes=\(a.count) compact=\(b.count)")
-        XCTAssertLessThan(b.count * 10, a.count * 7)
+
+        let full = try object(try await tool([:]))
+        let fullRow = try XCTUnwrap((full["samples"] as? [[String: Any]])?.first)
+        XCTAssertEqual(
+            Set(fullRow.keys),
+            ["person", "device", "time", "latitude", "longitude", "horizontalAccuracyMeters", "positionType"]
+        )
+
+        let compact = try object(try await tool(["compact": .bool(true)]))
+        let row = try XCTUnwrap((compact["samples"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(row.keys), ["t", "lat", "lon"])
+        let time = try XCTUnwrap(row["t"] as? Double)
+        XCTAssertEqual(time, now.addingTimeInterval(-5 * 60).timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(row["lat"] as? Double, fullRow["latitude"] as? Double)
+        XCTAssertEqual(row["lon"] as? Double, fullRow["longitude"] as? Double)
+        XCTAssertEqual(compact["truncated"] as? Bool, false)
+    }
+
+    /// Newer clients also get the report as data; its text stays the same.
+    func testHistoryAddsStructuredContentWithoutChangingTheText() async throws {
+        _ = try await store.record([sample(minutesAgo: 5)])
+        let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })
         XCTAssertNotNil(tool.output)
-        for result in [full, compact] {
+        for arguments: [String: Value] in [[:], ["compact": .bool(true)]] {
+            let result = try await tool(arguments)
             let legacy = ToolCatalog.callResult(for: result)
             let modern = ToolCatalog.callResult(for: result, structured: true)
             XCTAssertNotNil(modern.structuredContent)
@@ -82,6 +88,12 @@ final class LocationTimelineToolTests: XCTestCase {
             XCTAssertEqual(modern.content, legacy.content)
             XCTAssertEqual(modern.content.count, 1)
         }
+    }
+
+    func testHistoryPagesBackFromTheNewestSample() async throws {
+        _ = try await store.record((1 ... 100).map { sample(minutesAgo: Double($0)) })
+        let tool = try XCTUnwrap(service().tools.first { $0.name == "location_history" })
+
         let first = try object(try await tool(["offset": .int(0), "limit": .int(60)]))
         let offset = try XCTUnwrap(first["nextOffset"] as? Int)
         XCTAssertEqual(offset, 60)
@@ -134,7 +146,7 @@ final class LocationTimelineToolTests: XCTestCase {
             ])
         )
 
-        XCTAssertEqual(report["device"] as? String, "Rob's iPhone")
+        XCTAssertEqual(report["device"] as? String, "Casey's iPhone")
         let visits = try XCTUnwrap(report["visits"] as? [[String: Any]])
         XCTAssertEqual(visits.map { $0["endedBy"] as? String }, ["coverageGap", "movement", "ongoing"])
         XCTAssertEqual(visits.map { $0["label"] as? String }.prefix(2), ["Home", "Home"])
@@ -186,7 +198,7 @@ final class LocationTimelineToolTests: XCTestCase {
         )
 
         XCTAssertEqual(report["source"] as? String, "lastRecorded")
-        XCTAssertEqual(report["device"] as? String, "Rob's iPhone")
+        XCTAssertEqual(report["device"] as? String, "Casey's iPhone")
         XCTAssertEqual(report["isStale"] as? Bool, true)
         XCTAssertEqual(report["fixAgeMinutes"] as? Int, 90)
         XCTAssertNotNil(report["horizontalAccuracyMeters"])
@@ -224,7 +236,7 @@ final class LocationTimelineToolTests: XCTestCase {
             try await set(["name": .string(" Home "), "latitude": .double(41.0), "longitude": .double(-74.0)])
         )
         XCTAssertEqual(moved["name"] as? String, "Home")
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.map(\.name).sorted(), ["Home", "Office"])
         XCTAssertEqual(places.first { $0.name == "Home" }?.latitude, 41.0)
 
@@ -243,7 +255,7 @@ final class LocationTimelineToolTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? LocationHistoryError, .invalidRequest("A place needs a name."))
         }
-        let after = try await store.places()
+        let after = try await store.places(includePeople: true)
         XCTAssertEqual(after.map(\.name).sorted(), ["Home", "Office"])
     }
 
@@ -258,7 +270,7 @@ final class LocationTimelineToolTests: XCTestCase {
 
         let first = try object(try await delete(["name": .string("juniper's")]))
         XCTAssertEqual(first["deleted"] as? Bool, true)
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertTrue(places.isEmpty)
 
         let second = try object(try await delete(["name": .string("juniper's")]))
@@ -352,28 +364,15 @@ extension LocationTimelineToolTests {
 }
 
 extension LocationTimelineToolTests {
-    private func friendSample(minutesAgo: Double) -> LocationSample {
-        LocationSample(
-            provider: LocationSampleProvider.people,
-            subjectID: "friend_abc",
-            subjectKind: LocationSubjectKind.person,
-            deviceID: "friend_abc",
-            deviceName: "Find My People",
-            personName: "Alex",
-            isMe: false,
-            latitude: 41,
-            longitude: -74,
-            accuracyMeters: 10,
-            positionType: nil,
-            timestamp: now.addingTimeInterval(-minutesAgo * 60)
-        )
+    private func friend(minutesAgo: Double) -> LocationSample {
+        friendSample(deviceID: "friend_abc", timestamp: now.addingTimeInterval(-minutesAgo * 60))
     }
 
     /// Decision 3: a fresh friend fix is not phone recording. Health and
     /// coverage read the device recording only, as the window does.
     func testTimelineHealthAndCoverageIgnoreFindMyPeopleRows() async throws {
         _ = try await store.record([sample(minutesAgo: 90), sample(minutesAgo: 80)])
-        _ = try await store.record([friendSample(minutesAgo: 600), friendSample(minutesAgo: 1)])
+        _ = try await store.record([friend(minutesAgo: 600), friend(minutesAgo: 1)])
 
         let report = try object(
             try await XCTUnwrap(service().tools.first { $0.name == "location_timeline" })([
@@ -393,15 +392,13 @@ extension LocationTimelineToolTests {
     /// samples, else everyone's) and says stale only when the fix is old.
     func testNowFallbackUsesTheTimelinesSubjectAndAgeForStaleness() async throws {
         let familyPhone = { (minutesAgo: Double) in
-            LocationSample(
+            locationSample(
                 deviceID: "family-phone",
                 deviceName: "Sam's iPhone",
                 personName: "Sam",
                 isMe: false,
                 latitude: 40.7,
                 longitude: -73.9,
-                accuracyMeters: 15,
-                positionType: "Wifi",
                 timestamp: self.now.addingTimeInterval(-minutesAgo * 60)
             )
         }

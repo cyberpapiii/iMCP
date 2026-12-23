@@ -123,7 +123,7 @@ enum ServicePermissionStatus: Equatable {
     case notGranted
     case notEnabled
 
-    /// Whether a permission is granted. Nil is still checking.
+    /// Nil is still checking.
     init(granted: Bool?) {
         switch granted {
         case nil: self = .checking
@@ -153,32 +153,22 @@ func missingFirst<Item>(_ items: [Item], status: (Item) -> ServicePermissionStat
 /// What the owner is asked before paired clients are forgotten.
 struct UnpairRequest: Equatable {
     /// Nil means every paired client.
-    var fingerprints: [String]?
+    var fingerprint: String?
     var title: String
     var message: String
     var confirmLabel: String
 
     static let all = UnpairRequest(
-        fingerprints: nil,
+        fingerprint: nil,
         title: "Unpair All Clients?",
         message: "Every paired client will have to ask for approval again before it can connect.",
         confirmLabel: "Unpair All"
     )
 
-    static func clients(_ clients: [PairedClient]) -> UnpairRequest? {
-        guard let first = clients.first else { return nil }
-        let fingerprints = clients.map(\.fingerprint)
-        guard clients.count == 1 else {
-            return UnpairRequest(
-                fingerprints: fingerprints,
-                title: "Unpair \(clients.count) Clients?",
-                message: "They will have to ask for approval again before they can connect.",
-                confirmLabel: "Unpair"
-            )
-        }
-        let name = first.label.isEmpty ? "This client" : first.label
+    static func client(_ client: PairedClient) -> UnpairRequest {
+        let name = client.label.isEmpty ? "This client" : client.label
         return UnpairRequest(
-            fingerprints: fingerprints,
+            fingerprint: client.fingerprint,
             title: "Unpair Client?",
             message: "\(name) will have to ask for approval again before it can connect.",
             confirmLabel: "Unpair"

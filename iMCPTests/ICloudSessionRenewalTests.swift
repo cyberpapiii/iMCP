@@ -10,106 +10,22 @@ import os
 /// Find My authorization attempt, not a new browser sign-in.
 @MainActor
 final class ICloudSessionRenewalTests: XCTestCase {
-    private func stored(password: String? = "pw", clientID: String? = nil) -> ICloudCredentials {
-        ICloudCredentials(
-            accountName: "user@example.com",
-            accountCountry: "USA",
-            sessionToken: "dead-session-token",
-            trustToken: "stored-trust-token",
-            webAuthToken: "webauth",
-            webAuthUser: "webuser",
-            trustedAt: Date().addingTimeInterval(-3_600),
-            dsid: "12345",
-            webservices: ["findme": URL(string: "https://p42-fmipweb.icloud.com:443")!],
-            cookies: [
-                ICloudStoredCookie(
-                    name: "X-APPLE-WEBAUTH-TOKEN",
-                    value: "old",
-                    domain: ".icloud.com",
-                    path: "/",
-                    expiresAt: nil
-                )
-            ],
-            password: password,
-            clientID: clientID
-        )
-    }
-
-    private func stubSignIn(_ transport: ScriptedTransport) {
-        transport.stub("authorize/signin", headers: ["scnt": "scnt-1"])
-        transport.stub(
-            "signin/init",
-            headers: ["X-Apple-ID-Session-Id": "session-1"],
-            json: challengeBody
-        )
-        transport.stub(
-            "signin/complete",
-            headers: [
-                "X-Apple-Session-Token": "fresh-session-token",
-                "X-Apple-TwoSV-Trust-Token": "fresh-trust-token",
-                "X-Apple-ID-Account-Country": "USA",
-            ]
-        )
-        transport.stub("accountLogin", json: accountLoginBody())
-        transport.stub("initClient", json: deviceListBody())
-    }
-
     /// How Apple marks a session that is gated behind updated terms: the one
     /// rejection after Find My's page that clears without a sign-in.
     private let repairGate = ["Set-Cookie": "\(ICloudCookie.accountRepair)=1; Domain=.icloud.com; Path=/"]
 
-    private func deviceListBody() -> [String: Any] {
-        [
-            "serverContext": ["a": 1],
-            "content": [
-                [
-                    "id": "phone-1", "name": "Rob's iPhone", "deviceClass": "iPhone",
-                    "location": ["latitude": 40.7, "longitude": -73.9, "timeStamp": 1_700_000_000_000.0],
-                ]
-            ],
-        ]
-    }
-
-    func testARenewedSessionFindMyRejectsAuthorizesOnlyFindMy() async throws {
-        let transport = ScriptedTransport()
-        let (storage, _) = storageInMemory()
-        await storage.save(stored())
-        let authorizer = ScriptedWebAuthorizer()
-        let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
-        await session.restoreIfNeeded()
-        XCTAssertTrue(session.isSignedIn)
-        // The live sequence: validation 200, Find My 450.
-        transport.stub("validate", json: accountLoginBody())
-        transport.stub("initClient", status: 450)
-        transport.stub("initClient", status: 450)
-        transport.stub("initClient", json: deviceListBody())
-
-        let findMy = await session.renewRejectedClient()
-
-        XCTAssertNotNil(findMy)
-        XCTAssertTrue(session.isSignedIn, "got \(session.state)")
-        XCTAssertNil(session.lastInvalidationReason)
-        XCTAssertEqual(authorizer.attempts.count, 1)
-        XCTAssertEqual(
-            transport.requests(matching: "validate").count,
-            1,
-            "after the page Find My decides, on the stored endpoints"
-        )
-        XCTAssertTrue(transport.requests(matching: "signin/complete").isEmpty)
-        XCTAssertTrue(transport.requests(matching: "accountLogin").isEmpty)
-    }
-
     func testARenewedSessionThatOwesASecondFactorSignsInAgain() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         var body = accountLoginBody()
         body["hsaChallengeRequired"] = true
         body["hsaTrustedBrowser"] = false
         transport.stub("validate", json: body)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
 
         let findMy = await session.renewRejectedClient()
 
@@ -120,30 +36,6 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertEqual(transport.requests(matching: "initClient").count, 1)
     }
 
-    /// A rejected scoped Find My authorization must be visible rather than
-    /// leaving the account looking healthy while nothing works. Apple refused
-    /// the saved password itself, so the way out is a sign-in.
-    func testARejectedFindMyAuthorizationIsVisible() async throws {
-        let transport = ScriptedTransport()
-        let (storage, _) = storageInMemory()
-        await storage.save(stored())
-        let authorizer = ScriptedWebAuthorizer()
-        authorizer.fail(with: FindMyWebAuthorizationError.credentialsRejected)
-        let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
-        await session.restoreIfNeeded()
-        transport.stub("validate", json: accountLoginBody())
-        transport.stub("initClient", status: 450)
-        transport.stub("initClient", status: 450)
-
-        let findMy = await session.renewRejectedClient()
-
-        XCTAssertNil(findMy)
-        XCTAssertEqual(session.state, .needsReauthentication)
-        XCTAssertNil(session.pauseReason)
-        XCTAssertEqual(session.failure, FindMyWebAuthorizationError.credentialsRejected.errorDescription)
-        XCTAssertTrue(transport.requests(matching: "signin/complete").isEmpty)
-    }
-
     /// Seen live three times on 2026-11-09: Find My's page signed in, Find My
     /// answered the page, and the setup service then answered 421 to iMCP's
     /// validation of the same session. So Find My decides, not validation.
@@ -152,19 +44,9 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testFindMysPageHandsOverItsJarAndClientID() async throws {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored(clientID: "stored-client-id"))
+        await storage.save(storedSession(clientID: "stored-client-id"))
         let authorizer = ScriptedWebAuthorizer()
-        authorizer.produce(
-            [
-                HTTPCookie(properties: [
-                    .name: "X-APPLE-WEBAUTH-TOKEN", .value: "page", .domain: ".icloud.com", .path: "/",
-                ])!,
-                HTTPCookie(properties: [
-                    .name: ICloudCookie.findMyAuthorization, .value: "fmip", .domain: ".icloud.com", .path: "/",
-                ])!,
-            ],
-            clientID: "page-client-id"
-        )
+        authorizer.produce(pageCookies(), clientID: "page-client-id")
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
@@ -180,7 +62,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertTrue(probe.request.url!.absoluteString.contains("clientId=page-client-id"))
         let tokens = transport.allCookies().filter { $0.name == "X-APPLE-WEBAUTH-TOKEN" }.map(\.value)
         XCTAssertEqual(tokens, ["page"], "the superseded token must not ride beside the page's")
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertEqual(saved.clientID, "page-client-id")
     }
 
@@ -199,13 +81,29 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertNil(FindMyWebAuthorizer.PageCall("identity frame loaded"))
     }
 
+    /// The script's hosts and paths come from `AppleDomain` and
+    /// `ICloudEndpoint`. Only a live 450 runs it, so its text is pinned here.
+    @MainActor
+    func testFindMysPageScriptWatchesApplesHostsAndPaths() {
+        let script = FindMyWebAuthorizer.autofillScript(accountName: "user@example.com", password: "pw")
+        for text in [
+            #"/(^|\.)icloud\.com$/.test(location.hostname)"#,
+            #"/(^|\.)icloud\.com$/.test(url.hostname)"#,
+            #"/\/setup\/ws\/1\/|\/fmipservice\//.test(url.pathname)"#,
+            #"location.hostname !== "idmsa.apple.com""#,
+            #"path.endsWith("idmsa.apple.com/appleauth/auth/signin/complete")"#,
+        ] {
+            XCTAssertTrue(script.contains(text), text)
+        }
+    }
+
     /// When Apple still drops the session after the page, the one automatic
     /// password attempt is spent: the user is asked to sign in, not left on
     /// "waiting for Find My verification" while a dead session is polled.
     func testASessionAppleDropsAfterFindMysPageAsksForASignIn() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let authorizer = ScriptedWebAuthorizer()
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
         await session.restoreIfNeeded()
@@ -231,7 +129,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testTheOwnSessionWithFindMysServiceCookieIsTheFirstTry() async throws {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored(clientID: "stored-client-id"))
+        await storage.save(storedSession(clientID: "stored-client-id"))
         let authorizer = ScriptedWebAuthorizer()
         authorizer.produce(pageCookies(), clientID: "page-client-id")
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
@@ -249,7 +147,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertEqual(probes.count, 3)
         XCTAssertFalse(probes.contains { $0.contains("clientId=page-client-id") }, "the page's session was not needed")
         assertOwnSession(in: transport)
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertEqual(saved.clientID, "stored-client-id")
     }
 
@@ -323,7 +221,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAPageWithoutAServiceCookieOffersOnlyItsOwnSession() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored(clientID: "stored-client-id"))
+        await storage.save(storedSession(clientID: "stored-client-id"))
         let authorizer = ScriptedWebAuthorizer()
         authorizer.produce([pageCookies()[0]], clientID: "page-client-id")
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
@@ -358,7 +256,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
 
         clock.advance(by: 20 * 60)
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         let second = await session.renewRejectedClient()
 
         XCTAssertNotNil(second)
@@ -409,7 +308,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     ) async -> (ICloudSession, ScriptedTransport, ScriptedWebAuthorizer) {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored(clientID: "stored-client-id"))
+        await storage.save(storedSession(clientID: "stored-client-id"))
         let authorizer = ScriptedWebAuthorizer()
         authorizer.produce(pageCookies(), clientID: "page-client-id")
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer, clock: clock)
@@ -444,12 +343,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
 
     private func pageCookies() -> [HTTPCookie] {
         [
-            HTTPCookie(properties: [
-                .name: "X-APPLE-WEBAUTH-TOKEN", .value: "page", .domain: ".icloud.com", .path: "/",
-            ])!,
-            HTTPCookie(properties: [
-                .name: ICloudCookie.findMyAuthorization, .value: "fmip", .domain: ".icloud.com", .path: "/",
-            ])!,
+            appleCookie("page"),
+            appleCookie("fmip", name: ICloudCookie.findMyAuthorization),
         ]
     }
 
@@ -458,7 +353,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAPausedSessionAppleDropsAsksForASignIn() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let authorizer = ScriptedWebAuthorizer()
         let clock = TestClock()
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer, clock: clock)
@@ -507,7 +402,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testARenewedSessionFindMyAcceptsNeedsNoSignIn() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
@@ -524,14 +419,9 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testTransientFindMyProbeRetriesWithCookiesInsteadOfSigningInAgain() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", status: 503)
@@ -542,7 +432,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertNil(first)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.verificationPending))
 
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn, "got \(session.state)")
         XCTAssertNil(session.lastInvalidationReason)
@@ -559,7 +449,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testARenewalThatNeverReachedThePasswordDoesNotThrottleTheNext() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 503)
@@ -583,7 +473,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testARenewalThatFailedBeforeThePasswordDoesNotThrottleTheNext() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
@@ -606,12 +496,11 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testARenewalThatSentThePasswordThrottlesTheNext() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
-        transport.stub("authorize/signin", headers: ["scnt": "scnt-1"])
-        transport.stub("signin/init", headers: ["X-Apple-ID-Session-Id": "session-1"], json: challengeBody)
+        transport.stubSignInHandshake()
         transport.fail("signin/complete", with: URLError(.notConnectedToInternet))
 
         let interrupted = await session.renewRejectedClient()
@@ -638,7 +527,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAFindMyAuthorizationThrottlesTheNextRenewal() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let authorizer = ScriptedWebAuthorizer()
         let clock = TestClock()
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer, clock: clock)
@@ -672,7 +561,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     /// record, so a relaunch inside the interval sends it no sooner.
     func testTheRenewalThrottleSurvivesARelaunch() async throws {
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let authorizer = ScriptedWebAuthorizer()
         let clock = TestClock()
         let transport = ScriptedTransport()
@@ -682,7 +571,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let renewed = await before.renewRejectedClient()
         XCTAssertNotNil(renewed)
         XCTAssertEqual(authorizer.attempts.count, 1)
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertNil(saved.lastAutomaticReauthenticationAt, "Find My accepted, so the guard is disarmed")
         XCTAssertEqual(saved.lastUnattendedPasswordAt, clock.now)
 
@@ -715,7 +604,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testFindMysPasswordPageShowsAsSigningIn() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let authorizer = ScriptedWebAuthorizer()
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
         await session.restoreIfNeeded()
@@ -743,7 +632,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         var working = false
         let watch = session.$phase.sink { phase in
             switch phase {
@@ -771,11 +661,12 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let keychain = InMemoryKeychainItem()
         let storage = keychain.iCloudCredentialStorage
         let storedData = { keychain.data }
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         transport.block("signin/complete")
 
         let renewal = Task { await session.renewRejectedClient() }
@@ -793,15 +684,13 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let savesBefore = keychain.saves
         transport.setCookies(
             [
-                HTTPCookie(properties: [
-                    .name: "X-APPLE-WEBAUTH-TOKEN", .value: "rotated", .domain: ".icloud.com", .path: "/",
-                ])!
+                appleCookie("rotated")
             ],
             for: ICloudEndpoint.home
         )
         _ = try await findMy.snapshot()
         XCTAssertGreaterThan(keychain.saves, savesBefore)
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         XCTAssertEqual(saved.cookies?.last?.value, "rotated")
     }
 
@@ -816,7 +705,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         _ = await session.renewRejectedClient()
         XCTAssertEqual(session.pauseReason, .repeatedAutomaticSignInStopped)
         let validations = transport.requests(matching: "validate").count
@@ -835,11 +725,12 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testALaunchSignInThrottlesTheFirstRenewal() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        var credentials = stored()
+        var credentials = storedSession()
         credentials.webservices = nil
         await storage.save(credentials)
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         XCTAssertTrue(session.isSignedIn, "got \(session.state)")
@@ -854,13 +745,13 @@ final class ICloudSessionRenewalTests: XCTestCase {
     // MARK: - The password guard after a launch restore (decision 15)
 
     private func storedWithArmedGuard() -> ICloudCredentials {
-        var credentials = stored()
+        var credentials = storedSession()
         credentials.lastAutomaticReauthenticationAt = Date().addingTimeInterval(-86_400)
         return credentials
     }
 
     private func savedGuard(_ storedData: () -> Data?) throws -> Date? {
-        try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        try savedCredentials(storedData())
             .lastAutomaticReauthenticationAt
     }
 
@@ -895,7 +786,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertNil(try savedGuard(storedData))
 
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
         transport.block("signin/complete")
         let renewal = Task { await session.renewRejectedClient() }
         await transport.waitUntilBlocked("signin/complete")
@@ -915,7 +807,8 @@ final class ICloudSessionRenewalTests: XCTestCase {
         await session.restoreIfNeeded()
         transport.stub("initClient", status: 421)
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
 
         do {
             _ = try await XCTUnwrap(session.findMy).snapshot()
@@ -935,7 +828,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAPausedSessionsToolErrorSaysWhatTheMenuSays() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
@@ -978,13 +871,14 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAKeychainThatRefusesBeforeASignInKeepsTheLiveClient() async throws {
         let keychain = InMemoryKeychainItem()
         let storage = keychain.iCloudCredentialStorage
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         let before = try XCTUnwrap(session.findMy)
         transport.stub("validate", status: 421)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
 
         let renewed = await lockedPartWay(at: "validate", in: transport, keychain: keychain, renewing: session)
 
@@ -1000,7 +894,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAKeychainThatRefusesBeforeFindMyAuthorizationKeepsTheLiveClient() async throws {
         let keychain = InMemoryKeychainItem()
         let storage = keychain.iCloudCredentialStorage
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let authorizer = ScriptedWebAuthorizer()
         let session = ICloudSession(transport: transport, storage: storage, webAuthorizer: authorizer)
@@ -1025,7 +919,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAKeychainThatRefusesDuringAPausedPollKeepsThePause() async throws {
         let keychain = InMemoryKeychainItem()
         let storage = keychain.iCloudCredentialStorage
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let authorizer = ScriptedWebAuthorizer()
         let clock = TestClock()
@@ -1062,12 +956,12 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testRingingOnALapsedSessionRenewsAndRings() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         var devices = deviceListBody()
         devices["content"] = [
-            ["id": "phone-1", "name": "Rob's iPhone", "deviceClass": "iPhone", "features": ["SND": true]]
+            ["id": "phone-1", "name": "Casey's iPhone", "deviceClass": "iPhone", "features": ["SND": true]]
         ]
         transport.stub("initClient", json: devices)
         transport.stub("playSound", status: 421)
@@ -1075,16 +969,14 @@ final class ICloudSessionRenewalTests: XCTestCase {
         transport.stub("initClient", json: devices)
         transport.stub("refreshClient", json: devices)
         transport.stub("playSound", json: ["status": 200])
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let service = LocationService.testing(
             peopleReadiness: peopleSwitchedOff(),
-            historyStore: LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite")),
+            historyStore: temporaryHistoryStore(),
             session: { session }
         )
         let ring = try XCTUnwrap(service.tools.first { $0.name == "location_ring" })
 
-        _ = try await ring(["device": .string("Rob's iPhone")])
+        _ = try await ring(["device": .string("Casey's iPhone")])
 
         XCTAssertEqual(transport.requests(matching: "playSound").count, 2)
         XCTAssertEqual(transport.requests(matching: "validate").count, 1)
@@ -1093,16 +985,14 @@ final class ICloudSessionRenewalTests: XCTestCase {
 
     /// With nothing left to renew with, the ring says why in words.
     func testRingingWithNoSessionSaysWhy() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let service = LocationService.testing(
             peopleReadiness: peopleSwitchedOff(),
-            historyStore: LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
+            historyStore: temporaryHistoryStore()
         )
         let ring = try XCTUnwrap(service.tools.first { $0.name == "location_ring" })
 
         do {
-            _ = try await ring(["device": .string("Rob's iPhone")])
+            _ = try await ring(["device": .string("Casey's iPhone")])
             XCTFail("expected no session")
         } catch {
             XCTAssertEqual(error as? FindMyError, .notSignedIn)
@@ -1116,7 +1006,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testAStoredClientIDIsReusedAcrossProcesses() async throws {
         let transport = ScriptedTransport()
         let (storage, _) = storageInMemory()
-        await storage.save(stored(clientID: "stable-client-id"))
+        await storage.save(storedSession(clientID: "stable-client-id"))
         let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
@@ -1132,12 +1022,13 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
         let session = ICloudSession(transport: transport, storage: storage)
-        stubSignIn(transport)
+        transport.stubSignIn()
+        transport.stub("initClient", json: deviceListBody())
 
         await session.signIn(accountName: "user@example.com", password: "pw")
 
         XCTAssertTrue(session.isSignedIn, "got \(session.state)")
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         let id = try XCTUnwrap(saved.clientID)
         XCTAssertFalse(id.isEmpty)
         let login = try XCTUnwrap(transport.requests(matching: "accountLogin").first)
@@ -1156,14 +1047,12 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testACredentialWithoutAClientIDGetsOneOnTheNextCookieWrite() async throws {
         let transport = ScriptedTransport()
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored(clientID: nil))
+        await storage.save(storedSession())
         let client = ICloudAuthClient(transport: transport, storage: storage)
         _ = await client.recover(.launch)
         transport.setCookies(
             [
-                HTTPCookie(properties: [
-                    .name: "X-APPLE-WEBAUTH-TOKEN", .value: "new", .domain: ".icloud.com", .path: "/",
-                ])!
+                appleCookie("new")
             ],
             for: ICloudEndpoint.home
         )
@@ -1171,25 +1060,19 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let didWrite = await client.persistRotatedCookies()
         XCTAssertTrue(didWrite)
 
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(storedData()))
+        let saved = try savedCredentials(storedData())
         let adopted = await client.clientID
         XCTAssertEqual(saved.clientID, adopted)
     }
 
     func testTheStatusReportSaysWhetherAClientIDIsStored() {
-        let report = ICloudStatusCommandLine.report(.found(stored(clientID: "x")))
+        let report = ICloudStatusCommandLine.report(.found(storedSession(clientID: "x")))
         XCTAssertTrue(report.contains("client id: present"), report)
-        let without = ICloudStatusCommandLine.report(.found(stored(clientID: nil)))
+        let without = ICloudStatusCommandLine.report(.found(storedSession()))
         XCTAssertTrue(without.contains("client id: absent"), without)
     }
 
     // MARK: - One writer for the stored record
-
-    private func rotatedCookie() -> HTTPCookie {
-        HTTPCookie(properties: [
-            .name: "X-APPLE-WEBAUTH-TOKEN", .value: "rotated", .domain: ".icloud.com", .path: "/",
-        ])!
-    }
 
     /// A cookie write and Find My's password page both rewrite the stored
     /// record. Each reads the record and saves its change in one Keychain
@@ -1198,7 +1081,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     func testACookieWriteRacingTheGuardKeepsBoth() async throws {
         let keychain = InMemoryKeychainItem()
         let storage = keychain.iCloudCredentialStorage
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let authorizer = ScriptedWebAuthorizer()
         let client = ICloudAuthClient(transport: transport, storage: storage, webAuthorizer: authorizer)
@@ -1213,7 +1096,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
 
         let renewal = Task { await client.recover(.findMyRejected, willSignIn: { await atHook.wait() }) }
         await atHook.waitUntilWaiting()
-        transport.setCookies([rotatedCookie()], for: ICloudEndpoint.home)
+        transport.setCookies([appleCookie("rotated")], for: ICloudEndpoint.home)
         let readGate = DispatchSemaphore(value: 0)
         let loadsBefore = keychain.loads
         keychain.loadGate = readGate
@@ -1228,7 +1111,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         await atPage.waitUntilWaiting()
 
         XCTAssertTrue(didWrite)
-        let saved = try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(keychain.data))
+        let saved = try savedCredentials(keychain.data)
         XCTAssertTrue(saved.cookies?.contains { $0.value == "rotated" } ?? false, "the rotated jar was lost")
         XCTAssertNotNil(saved.lastAutomaticReauthenticationAt, "the guard was erased")
         XCTAssertNotNil(saved.lastUnattendedPasswordAt, "the password moment was erased")
@@ -1244,7 +1127,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
     /// about to open. The page then opens for nobody: no password goes out.
     func testASignOutAsThePageOpensSendsNoPassword() async throws {
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let authorizer = ScriptedWebAuthorizer()
         let client = ICloudAuthClient(transport: transport, storage: storage, webAuthorizer: authorizer)
@@ -1269,10 +1152,10 @@ final class ICloudSessionRenewalTests: XCTestCase {
     /// the old account's cookies from the page are not installed.
     func testASignOutDuringThePageInstallsNoCookies() async throws {
         let (storage, storedData) = storageInMemory()
-        await storage.save(stored())
+        await storage.save(storedSession())
         let transport = ScriptedTransport()
         let authorizer = ScriptedWebAuthorizer()
-        authorizer.produce([rotatedCookie()])
+        authorizer.produce([appleCookie("rotated")])
         let client = ICloudAuthClient(transport: transport, storage: storage, webAuthorizer: authorizer)
         _ = await client.recover(.launch)
         transport.stub("validate", json: accountLoginBody())

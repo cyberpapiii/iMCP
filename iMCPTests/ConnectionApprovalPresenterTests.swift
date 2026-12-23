@@ -24,7 +24,6 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         clock = TestClock()
         presenter = ConnectionApprovalPresenter(
             window: window,
-            timeout: PhaseDeadline.approvalPrompt,
             clock: clock.wallClock,
             pairingOutcomes: outcomes.eraseToAnyPublisher()
         )
@@ -37,11 +36,16 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         window = nil
     }
 
-    private func ask(_ id: UUID, fingerprint: String? = nil) -> Task<ApprovalAnswer, Never> {
+    private func ask(
+        _ id: UUID,
+        fingerprint: String? = nil,
+        policyUnavailable: Bool = false
+    ) -> Task<ApprovalAnswer, Never> {
         let request = ConnectionApprovalRequest(
             connectionID: id,
             clientName: "Client",
-            verifiedFingerprint: fingerprint
+            verifiedFingerprint: fingerprint,
+            policyUnavailable: policyUnavailable
         )
         let presenter = presenter!
         return Task { await presenter.present(request) }
@@ -208,6 +212,17 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         XCTAssertFalse(window.isOpen)
     }
 
+    func testAClientWhoseSavedAccessCannotBeReadIsNotPairedOverIt() async {
+        let a = ask(idA, fingerprint: fingerprint, policyUnavailable: true)
+        await waitUntilAsking(idA)
+
+        window.approve(pair: true)
+
+        let answer = await a.value
+        XCTAssertEqual(answer, .approved(pair: false, access: .readOnly))
+        XCTAssertFalse(window.isOpen)
+    }
+
     func testThePromptShowsTheRequestsKeyAndDeadline() async {
         let a = ask(idA, fingerprint: fingerprint)
         await waitUntilAsking(idA)
@@ -215,7 +230,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
         let prompt = window.model.prompt
         XCTAssertEqual(prompt?.request.verifiedFingerprint, fingerprint)
-        XCTAssertEqual(prompt?.deadline, clock.wallClock.date(after: PhaseDeadline.approvalPrompt))
+        XCTAssertEqual(prompt?.deadline, clock.wallClock.date(after: ConnectionApprovalPresenter.timeout))
     }
 
     /// Nobody answering in time declines the request, and the window stays
@@ -223,7 +238,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
     func testARequestNobodyAnswersIsDeclinedAtItsDeadline() async {
         let a = ask(idA)
         await waitUntilAsking(idA)
-        clock.advance(by: PhaseDeadline.approvalPrompt - .seconds(1))
+        clock.advance(by: ConnectionApprovalPresenter.timeout - .seconds(1))
         XCTAssertEqual(window.model.prompt?.phase, .asking)
 
         clock.advance(by: 1)

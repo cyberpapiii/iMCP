@@ -133,6 +133,7 @@ actor FindMyPeopleBootstrap {
     )
     private static let privateKeyTag = Data("co.dododo.iMCP.find-my-people-bootstrap-rsa".utf8)
     static let payloadMagic = Data("iMCPFMP1".utf8)
+    static let maximumArtifactBytes = 16_384
 
     /// The bootstrap's Keychain items, one queue each. The prepared state and
     /// its one-time RSA key are made and cleared together, so the key's calls
@@ -343,27 +344,6 @@ actor FindMyPeopleBootstrap {
         return data
     }
 
-    static func encodePayload(
-        databaseKey: Data,
-        nonce: UUID,
-        baselineDigest: Data,
-        installationBinding: Data
-    ) throws -> Data {
-        guard databaseKey.count == FindMyPeopleBootstrapPayload.Layout.databaseKey.count,
-            baselineDigest.count == FindMyPeopleBootstrapPayload.Layout.baselineDigest.count,
-            installationBinding.count == FindMyPeopleBootstrapPayload.Layout.installationBinding.count
-        else {
-            throw FindMyPeopleBootstrapError.invalidArtifact
-        }
-        var bytes = payloadMagic
-        var uuid = nonce.uuid
-        withUnsafeBytes(of: &uuid) { bytes.append(contentsOf: $0) }
-        bytes.append(baselineDigest)
-        bytes.append(installationBinding)
-        bytes.append(databaseKey)
-        return bytes
-    }
-
     static func decodePayload(_ data: Data) throws -> FindMyPeopleBootstrapPayload {
         typealias Layout = FindMyPeopleBootstrapPayload.Layout
         guard data.count == Layout.length, data[Layout.magic] == payloadMagic else {
@@ -407,7 +387,6 @@ actor FindMyPeopleBootstrap {
         }
         guard current.isSafe,
             baseline.isSafe,
-            current.developerToolsSecurityEnabled == baseline.developerToolsSecurityEnabled,
             try current.stableDigest() == baseline.stableDigest()
         else { throw FindMyPeopleBootstrapError.securityNotRestored }
     }
@@ -504,13 +483,8 @@ actor FindMyPeopleBootstrap {
             case .found(let data): return data
             case .unavailable: return nil
             case .missing:
-                var data = Data(count: 32)
-                guard
-                    data.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) })
-                        == errSecSuccess,
-                    item.save(data)
-                else { return nil }
-                return data
+                guard let secret = LocalStorageKeyStorage.makeRandomSecret(), item.save(secret) else { return nil }
+                return secret
             }
         }
         guard let secret else { throw FindMyPeopleBootstrapError.keychainUnavailable }
@@ -551,7 +525,7 @@ actor FindMyPeopleBootstrap {
         guard fstat(descriptor, &metadata) == 0,
             (metadata.st_mode & S_IFMT) == S_IFREG,
             metadata.st_size >= 0,
-            metadata.st_size <= 16_384
+            metadata.st_size <= maximumArtifactBytes
         else {
             throw FindMyPeopleBootstrapError.invalidArtifact
         }

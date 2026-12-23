@@ -22,10 +22,7 @@ private struct PlaceSheetFrame<Content: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
             Text(title)
                 .font(DesignTokens.Typography.sheetTitle)
-            Text(caption)
-                .font(DesignTokens.Typography.detail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Caption(caption)
             content
             if let error {
                 Label(error, systemImage: StatusSummary.Level.attention.symbolName)
@@ -282,15 +279,9 @@ struct AddPlaceSheet: View {
 
         init(place: NamedPlace, address: LocationTimelineItems.PlaceAddress?) {
             title = place.name
-            switch address {
-            case .street(let street): self.address = street
-            case .unknown: self.address = "No street address"
-            case nil:
-                self.address = LocationTimelineItems.coordinatesText(
-                    latitude: place.latitude,
-                    longitude: place.longitude
-                )
-            }
+            self.address =
+                address?.text
+                ?? LocationTimelineItems.coordinatesText(latitude: place.latitude, longitude: place.longitude)
             latitude = place.latitude
             longitude = place.longitude
         }

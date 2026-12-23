@@ -37,7 +37,7 @@ final class FindMyPeopleReadinessTests: XCTestCase {
         let readyState = await readiness.state()
         let locationIsActivated = await LocationService.testing(
             peopleReadiness: readiness,
-            historyStore: LocationHistoryStore(url: temporaryDirectoryURL().appendingPathComponent("history.sqlite"))
+            historyStore: temporaryHistoryStore()
         ).isActivated
         XCTAssertEqual(readyState, .ready)
         XCTAssertTrue(locationIsActivated)
@@ -65,14 +65,8 @@ final class FindMyPeopleReadinessTests: XCTestCase {
     }
 
     func testRevocationDuringProviderReadPreventsDisclosure() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
         let gate = AsyncGate()
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in
                 await gate.wait()
                 return [localStoragePerson(id: "robin", name: "Robin")]
@@ -93,47 +87,38 @@ final class FindMyPeopleReadinessTests: XCTestCase {
     }
 
     func testPurgeRevokesAndQuiescesBeforeDeletionAndStaysOffOnPartialFailure() async {
-        let events = EventRecorder()
+        let events = EventLog()
         let database = InMemoryKeychainItem(Data(repeating: 3, count: 32))
         let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32), failDelete: true)
         let readiness = FindMyPeopleReadiness(
             storage: peopleKeyStorage(database: database, identity: identity),
             peopleEnabled: true,
-            quiescePeopleSampling: { await events.append("quiesce") },
+            quiescePeopleSampling: { events.append("quiesce") },
             loadPeople: { _ in [] }
         )
 
         do {
             try await LocationDataLifecycle.purge(
                 readiness: readiness,
-                deletePeopleHistory: { await events.append("history") },
-                clearPreparedHandoff: { await events.append("handoff") }
+                deletePeopleHistory: { events.append("history") },
+                clearPreparedHandoff: { events.append("handoff") }
             )
             XCTFail("Expected a typed partial purge failure")
         } catch {
-            XCTAssertEqual(
-                error as? FindMyPeopleLifecycleError,
-                .secretPurgeFailed(databaseKeyCleared: true, identitySecretCleared: false)
-            )
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
         }
-        let recordedEvents = await events.values
         let isEnabled = await readiness.isPeopleEnabled()
-        XCTAssertEqual(recordedEvents, ["quiesce", "history", "handoff"])
+        XCTAssertEqual(events.all, ["quiesce", "history", "handoff"])
+        XCTAssertNil(database.data)
         XCTAssertFalse(isEnabled)
     }
 
     /// The pending setup is part of "Purge Everything": a failure to delete
     /// it is reported, not swallowed, and the secrets still go first.
     func testPurgeReportsAPendingSetupItCouldNotDelete() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
-            loadPeople: { _ in [] }
-        )
+        let database = InMemoryKeychainItem(Data(repeating: 3, count: 32))
+        let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))
+        let readiness = peopleReady(database: database, identity: identity)
 
         do {
             try await LocationDataLifecycle.purge(
@@ -151,9 +136,32 @@ final class FindMyPeopleReadinessTests: XCTestCase {
         XCTAssertFalse(isEnabled)
     }
 
-    /// "Clear Key Only" leaves the identity secret on purpose, so a failure
-    /// reports both secrets as still there.
-    func testClearingTheKeyAloneReportsWhatIsStillStored() async throws {
+    func testPurgeDeletesTheIdentityWhenTheKeyCannotBeDeleted() async {
+        let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))
+        let readiness = FindMyPeopleReadiness(
+            storage: peopleKeyStorage(
+                database: InMemoryKeychainItem(Data(repeating: 3, count: 32), failDelete: true),
+                identity: identity
+            ),
+            peopleEnabled: true,
+            loadPeople: { _ in [] }
+        )
+
+        do {
+            try await LocationDataLifecycle.purge(
+                readiness: readiness,
+                deletePeopleHistory: {},
+                clearPreparedHandoff: {}
+            )
+            XCTFail("Expected the key deletion failure")
+        } catch {
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
+        }
+        XCTAssertNil(identity.data)
+    }
+
+    /// "Clear Key Only" leaves the identity secret on purpose.
+    func testClearingTheKeyAloneReportsAFailureAndKeepsTheIdentity() async throws {
         let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))
         let readiness = FindMyPeopleReadiness(
             storage: peopleKeyStorage(
@@ -168,21 +176,10 @@ final class FindMyPeopleReadinessTests: XCTestCase {
             try await readiness.clearDatabaseKey()
             XCTFail("Expected the key deletion failure")
         } catch {
-            XCTAssertEqual(
-                error as? FindMyPeopleLifecycleError,
-                .secretPurgeFailed(databaseKeyCleared: false, identitySecretCleared: false)
-            )
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
         }
         XCTAssertNotNil(identity.data)
         let isEnabled = await readiness.isPeopleEnabled()
         XCTAssertFalse(isEnabled)
-    }
-}
-
-private actor EventRecorder {
-    private(set) var values: [String] = []
-
-    func append(_ value: String) {
-        values.append(value)
     }
 }

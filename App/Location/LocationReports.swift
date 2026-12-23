@@ -291,7 +291,7 @@ extension HistorySample {
             horizontalAccuracyMeters: roundedMeters(sample.accuracyMeters),
             positionType: sample.positionType,
             provider: isPeople ? sample.provider : nil,
-            subjectIdentifier: isPeople ? sample.subjectID : nil
+            subjectIdentifier: isPeople ? sample.deviceID : nil
         )
     }
 }
@@ -320,8 +320,8 @@ extension VisitReport {
             placeKind: visit.place?.kind,
             nearAddress: description.address,
             address: description.address,
-            nearPlace: visit.nearestPlace?.name,
-            nearPlaceMeters: visit.nearestPlaceMeters.map(wholeMeters),
+            nearPlace: visit.match.nearest?.place.name,
+            nearPlaceMeters: (visit.match.nearest?.meters).map(wholeMeters),
             nearbyVenues: description.venues?.map(VenueReport.init),
             latitude: roundedDegrees(visit.latitude),
             longitude: roundedDegrees(visit.longitude),
@@ -333,7 +333,7 @@ extension VisitReport {
             durationMinutes: Int(visit.observedDuration / 60),
             sampleCount: visit.samples.count,
             provider: isPeople ? LocationSampleProvider.people : nil,
-            subjectIdentifier: isPeople ? first?.subjectID : nil
+            subjectIdentifier: isPeople ? first?.deviceID : nil
         )
     }
 }
@@ -374,10 +374,10 @@ extension NowReport {
             deviceClass: deviceClass,
             source: source.rawValue,
             label: description?.label,
-            place: description?.place?.name,
+            place: description?.match.place?.name,
             nearAddress: description?.address,
-            nearPlace: description?.nearestPlace?.name,
-            nearPlaceMeters: description?.nearestPlaceMeters.map(wholeMeters),
+            nearPlace: description?.match.nearest?.place.name,
+            nearPlaceMeters: (description?.match.nearest?.meters).map(wholeMeters),
             nearbyVenues: description?.venues?.map(VenueReport.init),
             latitude: fix.map { roundedDegrees($0.latitude) },
             longitude: fix.map { roundedDegrees($0.longitude) },

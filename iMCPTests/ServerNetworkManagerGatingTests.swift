@@ -29,7 +29,7 @@ final class ServerNetworkManagerGatingTests: XCTestCase {
     /// whose connection was removed, must not come back approved and let a
     /// later connection inherit the grant.
     func testApprovalLastsUntilTheConnectionIsRemoved() async throws {
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all))
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         let neverAccepted = UUID()
@@ -142,7 +142,7 @@ final class ServerNetworkManagerGatingTests: XCTestCase {
             listener: NetworkDiscoveryManager { throw NWError.posix(.EADDRINUSE) },
             pairedClients: PairedClientStore(storage: storage()),
             pairingCodes: PairingCodeIssuer(),
-            entries: [],
+            catalog: Result { try ToolCatalog(entries: []) },
             clock: .live,
             prompt: ApprovalPromptRecorder().prompt
         )
@@ -175,5 +175,4 @@ final class ServerNetworkManagerGatingTests: XCTestCase {
         XCTAssertEqual(environment.pairedClients.clients, [])
         XCTAssertEqual(environment.iCloud.state, .signedOut)
     }
-
 }

@@ -258,7 +258,7 @@ actor FindMyClient {
         var body: [String: Any] = [:]
         // `refreshClient` is only meaningful with the context Apple handed back;
         // without it the call has to start the session over.
-        let path = serverContext == nil ? "initClient" : "refreshClient"
+        let operation = serverContext == nil ? "initClient" : "refreshClient"
         if let serverContext {
             body["serverContext"] = serverContext
             if locate {
@@ -270,8 +270,7 @@ actor FindMyClient {
         body["clientContext"] = clientContext
 
         let response = try await send(
-            path: "fmipservice/client/web/\(path)",
-            base: account.findMy,
+            operation,
             body: body,
             forceVersionRefresh: forceVersionRefresh
         )
@@ -319,8 +318,7 @@ actor FindMyClient {
 
     private func requestSound(deviceID: String, forceVersionRefresh: Bool) async throws {
         _ = try await send(
-            path: "fmipservice/client/web/playSound",
-            base: account.findMy,
+            "playSound",
             body: [
                 "device": deviceID,
                 "subject": "Find My iPhone Alert",
@@ -331,13 +329,13 @@ actor FindMyClient {
     }
 
     private func send(
-        path: String,
-        base: URL,
+        _ operation: String,
         body: [String: Any],
-        forceVersionRefresh: Bool = false
+        forceVersionRefresh: Bool
     ) async throws -> ICloudHTTPResponse {
+        let path = "\(ICloudEndpoint.findMyService)/client/web/\(operation)"
         let url = ICloudWebRequest.url(
-            base,
+            account.findMy,
             path: path,
             version: await transport.iCloudWebClientVersion(forceRefresh: forceVersionRefresh),
             clientID: clientID,

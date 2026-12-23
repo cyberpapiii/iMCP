@@ -141,7 +141,7 @@ def _breakpoint(frame, location, _dictionary):
     database_path = _read_c_string(process, database_expression.GetValueAsUnsigned())
     if not database_path or not database_path.endswith(DATABASE_SUFFIX):
         return False
-    if "findmylocateagent" not in database_path or "LocalStorage.db" not in database_path:
+    if "findmylocateagent" not in database_path:
         return False
 
     error = lldb.SBError()

@@ -41,19 +41,10 @@ actor CameraPhotoCaptureGate {
     }
 }
 
-final class CaptureService: NSObject, Service {
+final class CaptureService: Service {
     static let shared = CaptureService()
 
     var permission: ServicePermission { .capture }
-
-    override init() {
-        super.init()
-        log.debug("Initializing capture service")
-    }
-
-    deinit {
-        log.info("Deinitializing capture service")
-    }
 
     /// Any one of the three grants is enough to call the service usable.
     var isActivated: Bool {
@@ -204,7 +195,7 @@ final class CaptureService: NSObject, Service {
             try await CameraPhotoCaptureGate.shared.perform {
                 try await self.capturePicture(arguments: arguments)
             }
-        }
+        }.preceded { try await self.requestPermission(for: .video) }
 
         Tool(
             name: "capture_record_audio",
@@ -217,8 +208,6 @@ final class CaptureService: NSObject, Service {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.requestPermission(for: .audio)
-
             let format = try Self.audioFormat(arguments)
             let duration = try Self.duration(arguments)
             let quality = try Self.audioQuality(arguments)
@@ -230,8 +219,8 @@ final class CaptureService: NSObject, Service {
             defer { try? FileManager.default.removeItem(at: tempURL) }
             try await RecordingCompletion.record(url: tempURL, settings: quality.recorderSettings, duration: duration)
             try Task.checkCancellation()
-            return ToolResult.binary(mimeType: format.mimeType, data: try Data(contentsOf: tempURL))
-        }
+            return ToolResult.audio(mimeType: format.mimeType, try Data(contentsOf: tempURL))
+        }.preceded { try await self.requestPermission(for: .audio) }
 
         Tool(
             name: "capture_take_screenshot",
@@ -248,8 +237,6 @@ final class CaptureService: NSObject, Service {
                 openWorldHint: false
             )
         ) { arguments in
-            try await self.requestScreenRecordingPermission()
-
             let contentType = try Self.contentType(arguments)
             let format = try Self.screenshotFormat(arguments)
             let quality = try Self.screenshotQuality(arguments)
@@ -259,7 +246,10 @@ final class CaptureService: NSObject, Service {
             let windowId = try Self.windowID(arguments)
             let bundleId = try Self.bundleID(arguments)
 
-            let availableContent = try await SCShareableContent.getAvailableContent()
+            let availableContent = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: true
+            )
 
             // Remember which display (if any) the captured content actually lives on, so the
             // output is sized from it below rather than from an unrelated
@@ -354,15 +344,12 @@ final class CaptureService: NSObject, Service {
                 guard let imageData = format.encode(image) else {
                     throw ToolFailure("Failed to create \(format.rawValue.uppercased()) data")
                 }
-                return ToolResult.binary(mimeType: format.mimeType, data: imageData)
+                return ToolResult.image(format, imageData)
             }
-        }
-
+        }.preceded { try await self.requestScreenRecordingPermission() }
     }
 
     private func capturePicture(arguments: [String: Value]) async throws -> ToolResult {
-        try await requestPermission(for: .video)
-
         let format = try Self.pictureFormat(arguments)
         let quality = try Self.pictureQuality(arguments)
         let preset = try Self.preset(arguments)
@@ -502,7 +489,7 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
             completion(.failure(ToolFailure("Failed to convert to \(format.rawValue.uppercased())")))
             return
         }
-        completion(.success(ToolResult.binary(mimeType: format.mimeType, data: encoded)))
+        completion(.success(ToolResult.image(format, encoded)))
     }
 }
 

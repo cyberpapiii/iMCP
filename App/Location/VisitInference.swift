@@ -31,6 +31,27 @@ enum VisitEnding: Equatable, Sendable {
     }
 }
 
+/// What the user's named places say about a point.
+enum PlaceMatch: Equatable, Sendable {
+    /// The point lands in this place.
+    case inside(NamedPlace)
+    /// No place contains the point; this is the closest one within
+    /// `VisitInference.nearbyPlaceRadius`. "280 m from Office" is what turns
+    /// an anonymous stay into "next door to work".
+    case near(NamedPlace, meters: Double)
+    case unnamed
+
+    var place: NamedPlace? {
+        if case .inside(let place) = self { return place }
+        return nil
+    }
+
+    var nearest: (place: NamedPlace, meters: Double)? {
+        if case .near(let place, let meters) = self { return (place, meters) }
+        return nil
+    }
+}
+
 /// A run of samples that stayed put.
 struct Visit: Equatable, Sendable {
     let samples: [LocationSample]
@@ -39,37 +60,10 @@ struct Visit: Equatable, Sendable {
     let arrival: Date
     let lastObserved: Date
     let ending: VisitEnding
-    /// The named place the centre lands in, when one does. Nil is not "no
-    /// place"; it is "no name the user gave it".
-    let place: NamedPlace?
-    /// When no named place contains the centre, the closest one within
-    /// `Rules.nearbyPlaceRadius` and how far away it is. "280 m from Office"
-    /// is what turns an anonymous stay into "next door to work".
-    let nearestPlace: NamedPlace?
-    let nearestPlaceMeters: Double?
+    let match: PlaceMatch
 
-    init(
-        samples: [LocationSample],
-        latitude: Double,
-        longitude: Double,
-        arrival: Date,
-        lastObserved: Date,
-        ending: VisitEnding,
-        place: NamedPlace?,
-        nearestPlace: NamedPlace? = nil,
-        nearestPlaceMeters: Double? = nil
-    ) {
-        self.samples = samples
-        self.latitude = latitude
-        self.longitude = longitude
-        self.arrival = arrival
-        self.lastObserved = lastObserved
-        self.ending = ending
-        self.place = place
-        self.nearestPlace = nearestPlace
-        self.nearestPlaceMeters = nearestPlaceMeters
-    }
-
+    /// Nil is not "no place"; it is "no name the user gave it".
+    var place: NamedPlace? { match.place }
     /// One device has one visit at a time, so its arrival names it.
     var id: String { "visit-\(arrival.timeIntervalSince1970)" }
     var observedDuration: TimeInterval { lastObserved.timeIntervalSince(arrival) }
@@ -101,28 +95,21 @@ struct DeviceTimeline: Equatable, Sendable {
 /// store: everything it needs is an argument, so a test can check any rule
 /// with a handful of samples.
 enum VisitInference {
-    struct Rules: Sendable {
-        /// How far a stay can wander from its centre and still be one place.
-        /// Wide enough for a building and a Wifi fix; narrow enough that the
-        /// shop next door is somewhere else.
-        var clusterRadius: CLLocationDistance = 150
-        /// A silence longer than this is a hole in the record, not a stay.
-        var maximumGap: TimeInterval = LocationPolicy.recordingOverdue
-        /// A fix Apple itself places no tighter than this cannot say which
-        /// building the phone was in.
-        var maximumUsefulAccuracy: CLLocationDistance = 300
-        /// Fewer samples than this is a single sighting, not a stay.
-        var minimumSamples = 2
-        var minimumDwell: TimeInterval = LocationPolicy.defaultDwell
-        /// How far a named place can be and still be worth mentioning as
-        /// context for an unnamed stay. A kilometre is "near work"; beyond
-        /// that the nearest name says nothing about the stay.
-        var nearbyPlaceRadius: CLLocationDistance = 1000
-
-        init(minimumDwell: TimeInterval = LocationPolicy.defaultDwell) {
-            self.minimumDwell = minimumDwell
-        }
-    }
+    /// How far a stay can wander from its centre and still be one place.
+    /// Wide enough for a building and a Wifi fix; narrow enough that the
+    /// shop next door is somewhere else.
+    static let clusterRadius: CLLocationDistance = 150
+    /// A silence longer than this is a hole in the record, not a stay.
+    static let maximumGap = LocationPolicy.recordingOverdue
+    /// A fix Apple itself places no tighter than this cannot say which
+    /// building the phone was in.
+    static let maximumUsefulAccuracy: CLLocationDistance = 300
+    /// Fewer samples than this is a single sighting, not a stay.
+    static let minimumSamples = 2
+    /// How far a named place can be and still be worth mentioning as
+    /// context for an unnamed stay. A kilometre is "near work"; beyond
+    /// that the nearest name says nothing about the stay.
+    static let nearbyPlaceRadius: CLLocationDistance = 1000
 
     /// Reads one device's track. `samples` may be in any order and may hold
     /// other devices; only `deviceID` is used.
@@ -132,33 +119,22 @@ enum VisitInference {
         range: Range<Date>,
         now: Date,
         places: [NamedPlace],
-        rules: Rules = Rules()
+        minimumDwell: TimeInterval = LocationPolicy.defaultDwell
     ) -> DeviceTimeline {
         let track =
             samples
             .filter { $0.deviceID == deviceID && range.contains($0.timestamp) }
             .sorted { $0.timestamp < $1.timestamp }
-        let usable = track.filter { isUsable($0, rules: rules) }
+        let usable = track.filter(isUsable)
         var visits: [Visit] = []
         var successorIndex = 0
-        for cluster in clusters(in: usable, rules: rules) {
+        for cluster in clusters(in: usable, minimumDwell: minimumDwell) {
             guard let first = cluster.first, let last = cluster.last else { continue }
             let centre = centre(of: cluster)
             while successorIndex < usable.count, usable[successorIndex].timestamp <= last.timestamp {
                 successorIndex += 1
             }
             let next = successorIndex < usable.count ? usable[successorIndex].timestamp : nil
-            let ending = ending(
-                lastObserved: last.timestamp,
-                next: next,
-                range: range,
-                now: now,
-                rules: rules
-            )
-            let place = Self.place(containing: centre.latitude, longitude: centre.longitude, in: places)
-            let nearest =
-                place == nil
-                ? nearestPlace(to: centre.latitude, longitude: centre.longitude, in: places, rules: rules) : nil
             visits.append(
                 Visit(
                     samples: cluster,
@@ -166,10 +142,8 @@ enum VisitInference {
                     longitude: centre.longitude,
                     arrival: first.timestamp,
                     lastObserved: last.timestamp,
-                    ending: ending,
-                    place: place,
-                    nearestPlace: nearest?.place,
-                    nearestPlaceMeters: nearest?.meters
+                    ending: ending(lastObserved: last.timestamp, next: next, range: range, now: now),
+                    match: match(latitude: centre.latitude, longitude: centre.longitude, in: places)
                 )
             )
         }
@@ -181,7 +155,7 @@ enum VisitInference {
             ignoredLowAccuracyCount: track.count - usable.count,
             firstSampleAt: track.first?.timestamp,
             lastSampleAt: track.last?.timestamp,
-            gaps: gaps(in: track.map { $0.timestamp }, range: range, now: now, rules: rules),
+            gaps: gaps(in: track.map { $0.timestamp }, range: range, now: now),
             visits: visits
         )
     }
@@ -220,7 +194,7 @@ enum VisitInference {
     static func recurrence(
         of visits: [Visit],
         in history: [Visit],
-        radius: CLLocationDistance = Rules().clusterRadius
+        radius: CLLocationDistance = clusterRadius
     ) -> [Int] {
         let unnamedHistory: [CLLocation] = history.compactMap { visit in
             guard visit.place == nil else { return nil }
@@ -240,33 +214,26 @@ enum VisitInference {
 
     // MARK: - Rules
 
-    /// The named place a point is inside. Places may overlap; the first by
-    /// the order given wins, which for the store's lists is by name.
-    static func place(containing latitude: Double, longitude: Double, in places: [NamedPlace]) -> NamedPlace? {
-        places.first { $0.contains(latitude: latitude, longitude: longitude) }
-    }
-
-    /// The closest named place to a point, measured to its centre, when it
-    /// is within `rules.nearbyPlaceRadius`.
-    static func nearestPlace(
-        to latitude: Double,
-        longitude: Double,
-        in places: [NamedPlace],
-        rules: Rules = Rules()
-    ) -> (place: NamedPlace, meters: Double)? {
+    /// The named place a point is inside, or else the closest one, measured to
+    /// its centre. Places may overlap; the first by the order given wins,
+    /// which for the store's lists is by name.
+    static func match(latitude: Double, longitude: Double, in places: [NamedPlace]) -> PlaceMatch {
+        if let place = places.first(where: { $0.contains(latitude: latitude, longitude: longitude) }) {
+            return .inside(place)
+        }
         let here = CLLocation(latitude: latitude, longitude: longitude)
-        let candidates = places.map { place in
+        let distances = places.map { place in
             (place, here.distance(from: CLLocation(latitude: place.latitude, longitude: place.longitude)))
         }
-        guard let closest = candidates.min(by: { $0.1 < $1.1 }), closest.1 <= rules.nearbyPlaceRadius else {
-            return nil
+        guard let closest = distances.min(by: { $0.1 < $1.1 }), closest.1 <= nearbyPlaceRadius else {
+            return .unnamed
         }
-        return (closest.0, closest.1)
+        return .near(closest.0, meters: closest.1)
     }
 
-    static func isUsable(_ sample: LocationSample, rules: Rules) -> Bool {
+    static func isUsable(_ sample: LocationSample) -> Bool {
         guard let accuracy = sample.accuracyMeters else { return true }
-        return accuracy <= rules.maximumUsefulAccuracy
+        return accuracy <= maximumUsefulAccuracy
     }
 
     /// Consecutive samples that stay within `clusterRadius` of their running
@@ -274,7 +241,7 @@ enum VisitInference {
     /// The centre moves with the samples so a building wider than the radius
     /// does not split into two stays at its edges; a step away from it that
     /// leaves the radius starts a new cluster.
-    static func clusters(in track: [LocationSample], rules: Rules) -> [[LocationSample]] {
+    static func clusters(in track: [LocationSample], minimumDwell: TimeInterval) -> [[LocationSample]] {
         var clusters: [[LocationSample]] = []
         var current: [LocationSample] = []
         var latitudeSum = 0.0
@@ -287,7 +254,7 @@ enum VisitInference {
                 )
                 let distance = CLLocation(latitude: centre.latitude, longitude: centre.longitude)
                     .distance(from: CLLocation(latitude: sample.latitude, longitude: sample.longitude))
-                if silence > rules.maximumGap || distance > rules.clusterRadius {
+                if silence > maximumGap || distance > clusterRadius {
                     clusters.append(current)
                     current = []
                     latitudeSum = 0
@@ -300,10 +267,10 @@ enum VisitInference {
         }
         if !current.isEmpty { clusters.append(current) }
         return clusters.filter { cluster in
-            guard cluster.count >= rules.minimumSamples,
+            guard cluster.count >= minimumSamples,
                 let first = cluster.first, let last = cluster.last
             else { return false }
-            return last.timestamp.timeIntervalSince(first.timestamp) >= rules.minimumDwell
+            return last.timestamp.timeIntervalSince(first.timestamp) >= minimumDwell
         }
     }
 
@@ -315,25 +282,19 @@ enum VisitInference {
         )
     }
 
-    static func ending(
-        lastObserved: Date,
-        next: Date?,
-        range: Range<Date>,
-        now: Date,
-        rules: Rules
-    ) -> VisitEnding {
+    static func ending(lastObserved: Date, next: Date?, range: Range<Date>, now: Date) -> VisitEnding {
         if let next {
-            return next.timeIntervalSince(lastObserved) > rules.maximumGap
+            return next.timeIntervalSince(lastObserved) > maximumGap
                 ? .coverageGap(until: next)
                 : .movement(departedBefore: next)
         }
         // Nothing recorded after this stay inside the range. Either the range
         // (or the present) cut it off, or the record stopped.
         let edge = min(range.upperBound, now)
-        if edge.timeIntervalSince(lastObserved) <= rules.maximumGap {
+        if edge.timeIntervalSince(lastObserved) <= maximumGap {
             // A range that ends at (or within the threshold of) the present is
             // a question about now, not about a period that has closed.
-            return now.timeIntervalSince(range.upperBound) <= rules.maximumGap ? .ongoing : .queryBoundary
+            return now.timeIntervalSince(range.upperBound) <= maximumGap ? .ongoing : .queryBoundary
         }
         return .coverageGap(until: nil)
     }
@@ -341,14 +302,14 @@ enum VisitInference {
     /// Every silence longer than the threshold, including the one before the
     /// first sample and the one after the last, measured against the range
     /// clipped to the present.
-    static func gaps(in timestamps: [Date], range: Range<Date>, now: Date, rules: Rules) -> [CoverageGap] {
+    static func gaps(in timestamps: [Date], range: Range<Date>, now: Date) -> [CoverageGap] {
         let end = min(range.upperBound, now)
         guard end > range.lowerBound else { return [] }
         var edges = [range.lowerBound]
         edges.append(contentsOf: timestamps.filter { $0 <= end })
         edges.append(end)
         var gaps: [CoverageGap] = []
-        for (from, to) in zip(edges, edges.dropFirst()) where to.timeIntervalSince(from) > rules.maximumGap {
+        for (from, to) in zip(edges, edges.dropFirst()) where to.timeIntervalSince(from) > maximumGap {
             gaps.append(CoverageGap(from: from, to: to))
         }
         return gaps

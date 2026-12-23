@@ -6,9 +6,7 @@ import XCTest
 /// in the order the writes were made.
 @MainActor
 final class ServerControllerTests: XCTestCase {
-    /// Named like the Utilities service, because a service's id is its type
-    /// name: the Utilities switch drives this stand-in's lifecycle.
-    actor UtilitiesService: Service {
+    actor RecordingService: Service {
         private(set) var changes: [Bool] = []
 
         nonisolated let tools: [Tool] = []
@@ -31,7 +29,7 @@ final class ServerControllerTests: XCTestCase {
 
     func testEverySwitchWriteReachesTheGateAndTheServiceInOrder() async throws {
         let defaults = makeTemporaryDefaults()
-        let service = UtilitiesService()
+        let service = RecordingService()
         let entry = ServiceEntry(
             service: service,
             kind: .utilities,
@@ -39,10 +37,10 @@ final class ServerControllerTests: XCTestCase {
             defaultEnabled: true
         )
         let controller = makeController(defaults: defaults, entries: [entry])
-        let utilities = try XCTUnwrap(controller.serviceSwitches.first { $0.id == ServiceEntry.id(of: service) })
+        let utilities = try XCTUnwrap(controller.serviceSwitches.first { $0.id == .utilities })
 
         await controller.settle()
-        var gate = await controller.networkManager.enabledServiceIDs
+        var gate = await controller.networkManager.enabledServices
         XCTAssertTrue(gate.contains(utilities.id), "Utilities is on by default")
 
         utilities.isEnabled = false
@@ -50,7 +48,7 @@ final class ServerControllerTests: XCTestCase {
         utilities.isEnabled = false
         await controller.settle()
 
-        gate = await controller.networkManager.enabledServiceIDs
+        gate = await controller.networkManager.enabledServices
         XCTAssertFalse(gate.contains(utilities.id))
         XCTAssertEqual(defaults.object(forKey: "utilitiesEnabled") as? Bool, false)
         let changes = await service.changes
@@ -69,9 +67,9 @@ final class ServerControllerTests: XCTestCase {
         XCTAssertFalse(makeController(defaults: defaults).isServerEnabled)
     }
 
-    func testLocationIsOnOnlyWhileItsSwitchIs() async throws {
+    func testAServiceIsEnabledOnlyWhileItsSwitchIs() async throws {
         let entry = ServiceEntry(
-            service: UtilitiesService(),
+            service: RecordingService(),
             kind: .location,
             enabledKey: "locationEnabled",
             defaultEnabled: false
@@ -80,9 +78,9 @@ final class ServerControllerTests: XCTestCase {
         let location = try XCTUnwrap(controller.serviceSwitches.first)
 
         location.isEnabled = true
-        XCTAssertTrue(controller.isLocationEnabled)
+        XCTAssertEqual(controller.enabledServices, [.location])
         location.isEnabled = false
-        XCTAssertFalse(controller.isLocationEnabled)
+        XCTAssertEqual(controller.enabledServices, [])
         await controller.settle()
     }
 }

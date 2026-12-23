@@ -31,6 +31,19 @@ struct ToolArgument<Output>: ToolArgumentDeclaration {
         self.read = read
     }
 
+    /// One value read from several arguments, which the schema lists in order.
+    init(
+        combining arguments: [any ToolArgumentDeclaration],
+        read: @escaping @Sendable ([String: Value]) throws -> Output
+    ) {
+        self.init(
+            properties: arguments.flatMap(\.properties),
+            required: arguments.flatMap(\.requiredKeys),
+            aliases: arguments.flatMap(\.aliases),
+            read: read
+        )
+    }
+
     /// One key. `read` gets the value under it, or nil when it is missing or
     /// JSON null.
     init(
@@ -52,6 +65,16 @@ struct ToolArgument<Output>: ToolArgumentDeclaration {
         let read = self.read
         return ToolArgument<T>(properties: properties, required: requiredKeys, aliases: aliases) {
             try transform(read($0))
+        }
+    }
+
+    /// The same argument, required: the schema says so, and leaving it out
+    /// throws `message`.
+    func required<Wrapped>(_ message: String) -> ToolArgument<Wrapped> where Output == Wrapped? {
+        let read = self.read
+        return ToolArgument<Wrapped>(properties: properties, required: properties.map(\.key), aliases: aliases) {
+            guard let value = try read($0) else { throw ToolInputError(message) }
+            return value
         }
     }
 }
@@ -228,6 +251,17 @@ struct ParsedDate: Equatable {
 struct DateWindow: Equatable {
     var start: Date?
     var end: Date?
+
+    func contains(_ date: Date) -> Bool {
+        (start.map { date >= $0 } ?? true) && (end.map { date < $0 } ?? true)
+    }
+}
+
+extension String {
+    /// Whether this search term appears in any of `fields`, ignoring case.
+    func isFound(in fields: String?...) -> Bool {
+        fields.contains { $0?.localizedCaseInsensitiveContains(self) == true }
+    }
 }
 
 // MARK: - Kinds
@@ -345,16 +379,16 @@ extension ToolArgument where Output == String? {
 
     /// A string that has to say something: an empty or all-whitespace one
     /// throws.
-    static func nonBlankString(_ key: String, description: String? = nil, format: StringFormat? = nil) -> Self {
-        Self(key, .string(description: description, format: format)) { present in
+    static func nonBlankString(_ key: String, description: String? = nil) -> Self {
+        Self(key, .string(description: description)) { present in
             try present.map { try ArgumentValue.nonBlankString($0, key) }
         }
     }
 
     /// A search term. An empty one, or with `trimmed` an all-whitespace one,
     /// means no search.
-    static func searchTerm(_ description: String, key: String = "query", trimmed: Bool = false) -> Self {
-        text(key, description: description, trimmed: trimmed)
+    static func searchTerm(_ description: String, trimmed: Bool = false) -> Self {
+        text("query", description: description, trimmed: trimmed)
     }
 
     /// An optional filter where an empty string means no filter.
@@ -372,10 +406,7 @@ extension ToolArgument where Output == String {
     /// A required string that has to say something, such as an identifier
     /// or a name.
     static func required(_ key: String, description: String? = nil) -> Self {
-        Self(key, .string(description: description), isRequired: true) { present in
-            guard let present else { throw ToolInputError("\(key) is required") }
-            return try ArgumentValue.nonBlankString(present, key)
-        }
+        ToolArgument<String?>.nonBlankString(key, description: description).required("\(key) is required")
     }
 }
 
@@ -409,11 +440,7 @@ extension ToolArgument where Output: Equatable {
 
 extension ToolArgument where Output: Equatable {
     static func requiredChoice(_ key: String, description: String? = nil, among table: NamedCases<Output>) -> Self {
-        Self(key, .string(description: description, enum: table.names.map { .string($0) }), isRequired: true) {
-            present in
-            guard let present else { throw ToolInputError("\(key) is required") }
-            return try ArgumentValue.choice(present, key, among: table)
-        }
+        ToolArgument<Output?>.choice(key, description: description, among: table).required("\(key) is required")
     }
 }
 
@@ -451,12 +478,10 @@ extension ToolArgument {
     static func date(
         _ key: String,
         description: String? = nil,
-        alias: String? = nil,
-        isRequired: Bool = false
+        alias: String? = nil
     ) -> Self where Output == ParsedDate? {
         Self(
             properties: [(key, .string(description: description, format: .dateTime))],
-            required: isRequired ? [key] : [],
             aliases: alias.map { [$0] } ?? []
         ) { arguments in
             let keys = [key] + (alias.map { [$0] } ?? [])
@@ -477,7 +502,7 @@ extension ToolArgument {
     ) -> Self where Output == DateWindow {
         let start = ToolArgument<ParsedDate?>.date(startKey, description: startDescription, alias: aliases?.start)
         let end = ToolArgument<ParsedDate?>.date(endKey, description: endDescription, alias: aliases?.end)
-        return Self(properties: start.properties + end.properties, aliases: start.aliases + end.aliases) { arguments in
+        return Self(combining: [start, end]) { arguments in
             let window = DateWindow(start: try start(arguments)?.asStart(), end: try end(arguments)?.asEnd())
             if let from = window.start, let to = window.end, from >= to {
                 throw ToolInputError.startNotBeforeEnd(startKey, endKey)

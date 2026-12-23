@@ -1,11 +1,8 @@
 import Foundation
 
-/// The user's own track over one range, read the same way by
-/// `location_timeline`, `location_now`, and the Location window: the
-/// signed-in user's samples when there are any (everyone's otherwise), on the
-/// one device that was carried, without Find My People rows.
+/// One person's track over one range, on the one device that was carried.
 struct LocationTrack: Sendable {
-    /// The subject's samples, every device.
+    /// The person's samples, every device.
     let samples: [LocationSample]
     let timeline: DeviceTimeline
 
@@ -20,12 +17,15 @@ struct LocationTrack: Sendable {
         return mine.isEmpty ? samples : mine
     }
 
+    /// The user's own track, read the same way by `location_timeline` and the
+    /// Location window: the signed-in user's samples when there are any
+    /// (everyone's otherwise), without Find My People rows.
     static func read(
         from store: LocationHistoryStore,
         range: Range<Date>,
         now: Date,
         places: [NamedPlace],
-        rules: VisitInference.Rules = VisitInference.Rules(),
+        minimumDwell: TimeInterval = LocationPolicy.defaultDwell,
         fallbackDevice: String? = nil
     ) async throws -> LocationTrack {
         let samples = try await store.samples(
@@ -37,35 +37,34 @@ struct LocationTrack: Sendable {
             includePeople: false
         )
         return LocationTrack(
-            samples: samples,
+            samples: subject(of: samples),
             range: range,
             now: now,
             places: places,
-            rules: rules,
+            minimumDwell: minimumDwell,
             fallbackDevice: fallbackDevice
         )
     }
 
-    /// One device, not all of them: a Mac sitting at home and a phone out in
-    /// the world would otherwise interleave into a track that teleports. The
-    /// most-moved device is the one that was carried.
+    /// `samples` are one person's. One device, not all of them: a Mac sitting
+    /// at home and a phone out in the world would otherwise interleave into a
+    /// track that teleports. The most-moved device is the one that was carried.
     init(
         samples: [LocationSample],
         range: Range<Date>,
         now: Date,
         places: [NamedPlace],
-        rules: VisitInference.Rules = VisitInference.Rules(),
+        minimumDwell: TimeInterval = LocationPolicy.defaultDwell,
         fallbackDevice: String? = nil
     ) {
-        let subject = Self.subject(of: samples)
-        self.samples = subject
+        self.samples = samples
         timeline = VisitInference.timeline(
-            deviceID: VisitInference.mostMovedDevice(in: subject) ?? fallbackDevice ?? "",
-            samples: subject,
+            deviceID: VisitInference.mostMovedDevice(in: samples) ?? fallbackDevice ?? "",
+            samples: samples,
             range: range,
             now: now,
             places: places,
-            rules: rules
+            minimumDwell: minimumDwell
         )
     }
 }

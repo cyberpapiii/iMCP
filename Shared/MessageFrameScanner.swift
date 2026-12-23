@@ -33,8 +33,8 @@ struct MessageFrameScanner {
         return framed
     }
 
-    /// Largest message accepted, newline excluded. `nil` accepts any size.
-    let maxMessageBytes: Int?
+    /// Largest message accepted, newline excluded.
+    let maxMessageBytes: Int
 
     private var buffer = Data()
     private var scannedByteCount = 0
@@ -42,7 +42,7 @@ struct MessageFrameScanner {
 
     var isDisconnected: Bool { disconnectReason != nil }
 
-    init(maxMessageBytes: Int? = nil) {
+    init(maxMessageBytes: Int) {
         self.maxMessageBytes = maxMessageBytes
     }
 
@@ -76,7 +76,7 @@ struct MessageFrameScanner {
                 break
             }
 
-            if buffer.prefix(Self.heartbeatPrefix.count).elementsEqual(Self.heartbeatPrefix.prefix(buffer.count)) {
+            if buffer.starts(with: Self.heartbeatPrefix) {
                 let length = Self.heartbeatPrefix.count + MemoryLayout<UInt64>.size
                 guard buffer.count >= length else { break }
                 drop(length)
@@ -90,14 +90,14 @@ struct MessageFrameScanner {
             guard let newlineIndex = buffer[searchStart...].firstIndex(of: UInt8(ascii: "\n"))
             else {
                 scannedByteCount = buffer.count
-                if let maxMessageBytes, buffer.count > maxMessageBytes {
+                if buffer.count > maxMessageBytes {
                     disconnect(.messageTooLarge)
                 }
                 break
             }
 
             let messageData = buffer[buffer.startIndex ..< newlineIndex]
-            if let maxMessageBytes, messageData.count > maxMessageBytes {
+            if messageData.count > maxMessageBytes {
                 disconnect(.messageTooLarge)
                 return frames
             }

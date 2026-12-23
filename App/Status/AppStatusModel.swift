@@ -16,7 +16,6 @@ final class AppStatusModel: ObservableObject {
         /// Every service's switch. The ones that are on are asked whether
         /// they can reach their data.
         var switches: @MainActor () -> [ServiceSwitch]
-        var locationEnabled: @MainActor () -> Bool
         var iCloud: @MainActor (_ now: Date) -> ICloudStatus.Report
         var pairedClientCount: @MainActor () -> Int?
         /// Whether this process holds the Full Disk Access grant. Nil leaves
@@ -30,7 +29,7 @@ final class AppStatusModel: ObservableObject {
     private let sources: Sources
     private var observers: Set<AnyCancellable> = []
     private var fullDiskAccessGranted: Bool?
-    private var serviceAccess: [String: Bool] = [:]
+    private var serviceAccess: [ServiceKind: Bool] = [:]
     private var scheduledUpdate: Task<Void, Never>?
     private var accessCheck: Task<Void, Never>?
 
@@ -66,7 +65,6 @@ final class AppStatusModel: ObservableObject {
         self.init(
             sources: Sources(
                 switches: { controller.serviceSwitches },
-                locationEnabled: { controller.isLocationEnabled },
                 iCloud: { now in ICloudStatus.report(of: iCloud, now: now) },
                 pairedClientCount: { pairedClients.clients?.count },
                 fullDiskAccessGranted: fullDiskAccessGranted,
@@ -95,7 +93,7 @@ final class AppStatusModel: ObservableObject {
         accessCheck?.cancel()
         accessCheck = Task { [weak self, sources] in
             let granted = sources.fullDiskAccessGranted()
-            var access: [String: Bool] = [:]
+            var access: [ServiceKind: Bool] = [:]
             for serviceSwitch in sources.switches() where serviceSwitch.isEnabled {
                 access[serviceSwitch.id] = await serviceSwitch.isActivated
             }
@@ -149,7 +147,7 @@ final class AppStatusModel: ObservableObject {
     private static func status(
         from sources: Sources,
         fullDiskAccessGranted: Bool?,
-        serviceAccess: [String: Bool]
+        serviceAccess: [ServiceKind: Bool]
     ) -> AppStatus {
         let switches = sources.switches()
         let enabled = switches.filter(\.isEnabled)
@@ -162,8 +160,8 @@ final class AppStatusModel: ObservableObject {
             fullDiskAccessGranted: fullDiskAccessGranted.map { $0 || everyDependentReachesItsData },
             serviceAccess: access,
             fullDiskAccessNames: dependents.map(\.name),
-            fullDiskAccessCapableNames: ServiceSwitch.fullDiskAccessNames(from: switches),
-            locationEnabled: sources.locationEnabled(),
+            fullDiskAccessCapableNames: switches.filter(\.permission.requiresFullDiskAccess).map(\.name),
+            locationEnabled: enabledIDs.contains(.location),
             listenerFailed: sources.listenerFailed(),
             iCloud: sources.iCloud(Date()),
             clients: ClientsStatus.summary(pairedCount: sources.pairedClientCount())

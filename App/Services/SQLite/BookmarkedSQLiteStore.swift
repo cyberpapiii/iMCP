@@ -125,7 +125,6 @@ final class BookmarkedSQLiteStore: NSObject, NSOpenSavePanelDelegate {
 
     let database: BookmarkedDatabase
     let log: Logger
-    /// Where the bookmark is kept.
     private let defaults: UserDefaults
 
     init(_ database: BookmarkedDatabase, log: Logger, defaults: UserDefaults = .standard) {
@@ -194,11 +193,8 @@ final class BookmarkedSQLiteStore: NSObject, NSOpenSavePanelDelegate {
         }
     }
 
-    func withConnection<T>(
-        mode: ReadOnlySQLite.Mode = .readOnly,
-        _ body: (ReadOnlySQLite) throws -> T
-    ) throws -> T {
-        try withAccess { path in try body(try ReadOnlySQLite(path: path, mode: mode)) }
+    func withConnection<T>(_ body: (ReadOnlySQLite) throws -> T) throws -> T {
+        try withAccess { path in try body(try ReadOnlySQLite(path: path)) }
     }
 
     private func resolveBookmarkURL() throws -> URL {

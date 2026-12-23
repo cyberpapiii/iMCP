@@ -15,7 +15,8 @@ final class ConnectClientWindowController: NSWindowController, NSWindowDelegate 
     convenience init(
         issuePairingCode: @escaping IssuePairingCode,
         pairingCodeEvents: AnyPublisher<PairingCodeIssuer.Event, Never>,
-        pairedClients: PairedClientStore
+        pairedClients: PairedClientStore,
+        toolChoices: @escaping @MainActor () -> [ToolChoice]
     ) {
         let window = NSWindow(
             contentRect: NSRect(
@@ -37,6 +38,7 @@ final class ConnectClientWindowController: NSWindowController, NSWindowDelegate 
                 issuePairingCode: issuePairingCode,
                 pairingCodeEvents: pairingCodeEvents,
                 pairedClients: pairedClients,
+                toolChoices: toolChoices,
                 visibility: visibility
             )
         )
@@ -145,6 +147,7 @@ struct ConnectClientView: View {
     let issuePairingCode: ConnectClientWindowController.IssuePairingCode
     let pairingCodeEvents: AnyPublisher<PairingCodeIssuer.Event, Never>
     let pairedClients: PairedClientStore
+    let toolChoices: @MainActor () -> [ToolChoice]
     @ObservedObject var visibility: ConnectClientWindowVisibility
     @State private var client: ConnectClientSnippets.Client = .json
     @State private var access: ClientAccess = .readOnly
@@ -158,7 +161,7 @@ struct ConnectClientView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xl) {
                 section("Server command") {
-                    note(
+                    Caption(
                         "Any MCP client that can launch a local command can use iMCP. Point it at this executable."
                     )
                     snippetBox(serverPath, label: "command")
@@ -172,7 +175,7 @@ struct ConnectClientView: View {
                     }
                     .labelsHidden()
                     if let hint = ConnectClientSnippets.hint(for: client) {
-                        note(hint)
+                        Caption(hint)
                             .transition(.reveal(.quick))
                     }
                     snippetBox(
@@ -183,7 +186,7 @@ struct ConnectClientView: View {
                 .motion(.quick, value: client)
 
                 section("Approval and pairing") {
-                    note(
+                    Caption(
                         "The first time a client connects, iMCP asks you to approve it. Tick "
                             + "\"Always allow this client\" in that dialog and it never asks again. "
                             + "To skip the dialog entirely, give the client a one-time code."
@@ -227,7 +230,7 @@ struct ConnectClientView: View {
     private var pairing: some View {
         switch pairingCode {
         case .none:
-            ClientAccessPicker(access: $access, options: pairedClients.choices())
+            ClientAccessPicker(access: $access, options: toolChoices())
             Button("Generate Pairing Code", action: generate)
                 .transition(.opacity)
         case .live(let code, let expiresAt):
@@ -241,7 +244,7 @@ struct ConnectClientView: View {
             .fixedSize(horizontal: false, vertical: true)
             .transition(.opacity)
         case .ended(let ending):
-            ClientAccessPicker(access: $access, options: pairedClients.choices())
+            ClientAccessPicker(access: $access, options: toolChoices())
             well {
                 Label {
                     Text(ending.text)
@@ -283,13 +286,6 @@ struct ConnectClientView: View {
                 .font(.headline)
             content()
         }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(DesignTokens.Typography.detail)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Machine text to copy: monospaced, selectable, with its own Copy button.

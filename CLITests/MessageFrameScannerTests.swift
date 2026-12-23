@@ -28,31 +28,31 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testEmitsEachNewlineDelimitedMessage() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let chunk = message("{\"id\":1}") + newline + message("{\"id\":2}") + newline
         XCTAssertEqual(scanner.messages(in: chunk), [message("{\"id\":1}"), message("{\"id\":2}")])
     }
 
     func testBuffersMessageSplitAcrossChunks() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         XCTAssertEqual(scanner.messages(in: message("{\"id\"")), [])
         XCTAssertEqual(scanner.messages(in: message(":1}") + newline), [message("{\"id\":1}")])
     }
 
     func testDropsHeartbeatAtBufferHead() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         XCTAssertEqual(scanner.messages(in: heartbeat), [])
         XCTAssertEqual(scanner.messages(in: message("{\"id\":1}") + newline), [message("{\"id\":1}")])
     }
 
     func testDropsHeartbeatCoalescedAfterMessage() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let chunk = message("{\"id\":1}") + newline + heartbeat + message("{\"id\":2}") + newline
         XCTAssertEqual(scanner.messages(in: chunk), [message("{\"id\":1}"), message("{\"id\":2}")])
     }
 
     func testBuffersHeartbeatSplitAcrossChunks() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let firstHalf = heartbeat.prefix(6)
         let secondHalf = heartbeat.dropFirst(6)
 
@@ -63,23 +63,23 @@ final class MessageFrameScannerTests: XCTestCase {
         )
     }
 
-    func testPartialHeartbeatDoesNotDiscardPendingBytes() {
-        var scanner = MessageFrameScanner()
-        // Heartbeat prefix arrives; the scanner must wait for the rest, not
-        // discard it, so the following message survives intact.
-        XCTAssertEqual(scanner.messages(in: Data(heartbeat.prefix(4))), [])
-        XCTAssertEqual(scanner.messages(in: Data(heartbeat.dropFirst(4))), [])
+    func testHeartbeatSplitInsideItsMagicIsDropped() {
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
+        // This heartbeat's timestamp holds a newline, so taken for message
+        // bytes it would end a message.
+        XCTAssertEqual(scanner.messages(in: Data(heartbeat.prefix(2))), [])
+        XCTAssertEqual(scanner.messages(in: Data(heartbeat.dropFirst(2))), [])
         XCTAssertEqual(scanner.messages(in: message("{\"id\":1}") + newline), [message("{\"id\":1}")])
     }
 
     func testConsecutiveHeartbeatsAllDropped() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let chunk = heartbeat + heartbeat + message("{\"id\":1}") + newline
         XCTAssertEqual(scanner.messages(in: chunk), [message("{\"id\":1}")])
     }
 
     func testSkipsEmptyMessages() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         XCTAssertEqual(
             scanner.messages(in: newline + newline + message("{\"id\":1}") + newline),
             [message("{\"id\":1}")]
@@ -89,7 +89,7 @@ final class MessageFrameScannerTests: XCTestCase {
     /// Exercises the `scannedByteCount` bookkeeping that keeps the rescan from
     /// going quadratic. A wrong resume offset slices the message at the wrong byte.
     func testLargeMessageAcrossManyChunks() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let payload = String(repeating: "x", count: 100_000)
         let full = message("{\"data\":\"\(payload)\"}")
 
@@ -103,7 +103,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testReturnsAuthChallengeAsAFrameNotAMessage() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let challenge = AuthChallengeFrame(connectionID: UUID())
         XCTAssertEqual(scanner.consume(challenge.encode()), [.authChallenge(challenge)])
         XCTAssertEqual(
@@ -113,7 +113,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testReturnsAuthResponseAheadOfTheMessageBehindIt() throws {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let challenge = AuthChallengeFrame(connectionID: UUID())
         let response = try AuthResponseFrame.sign(
             challenge: challenge,
@@ -128,7 +128,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testBuffersAuthChallengeSplitAcrossChunks() {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let challenge = AuthChallengeFrame(connectionID: UUID())
         let frame = challenge.encode()
         XCTAssertEqual(scanner.consume(Data(frame.prefix(6))), [])
@@ -141,7 +141,7 @@ final class MessageFrameScannerTests: XCTestCase {
     /// The app verifies a response before it yields any later message, so
     /// frames must come back in wire order.
     func testFramesKeepWireOrderAroundAnAuthResponse() throws {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let response = try AuthResponseFrame.sign(
             challenge: AuthChallengeFrame(connectionID: UUID()),
             privateKey: P256.Signing.PrivateKey()
@@ -158,7 +158,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testDisconnectsOnOutOfRangePairingCodeLengthWithoutEmittingLeftoverMCP() throws {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let privateKey = P256.Signing.PrivateKey()
         let challenge = AuthChallengeFrame(connectionID: UUID())
         let response = try AuthResponseFrame.sign(challenge: challenge, privateKey: privateKey)
@@ -181,7 +181,7 @@ final class MessageFrameScannerTests: XCTestCase {
         let response = try AuthResponseFrame.sign(challenge: challenge, privateKey: privateKey)
 
         for length in [0, 1] {
-            var scanner = MessageFrameScanner()
+            var scanner = MessageFrameScanner(maxMessageBytes: .max)
             var frame = response.encode()
             frame.append(UInt8(length))
             frame.append(Data(repeating: 0x41, count: length))
@@ -196,7 +196,7 @@ final class MessageFrameScannerTests: XCTestCase {
     }
 
     func testDisconnectsOnInvalidUTF8PairingCodeWithoutEmittingLeftoverMCP() throws {
-        var scanner = MessageFrameScanner()
+        var scanner = MessageFrameScanner(maxMessageBytes: .max)
         let privateKey = P256.Signing.PrivateKey()
         let challenge = AuthChallengeFrame(connectionID: UUID())
         let response = try AuthResponseFrame.sign(challenge: challenge, privateKey: privateKey)
@@ -317,7 +317,7 @@ final class StdinFrameScannerTests: XCTestCase {
         XCTAssertEqual(unterminated.disconnectReason, .messageTooLarge)
     }
 
-    func testAMessageOverTheLimitStopsTheProxy() {
+    func testAnUnterminatedMessageOverTheLimitIsRefused() {
         var scanner = StdinFrameScanner()
         let oversized = Data(repeating: UInt8(ascii: "a"), count: StdinFrameScanner.maximumFrameBytes + 1)
         XCTAssertThrowsError(try scanner.consume(oversized)) { error in

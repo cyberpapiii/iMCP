@@ -36,16 +36,11 @@ final class ServiceRegistryTests: XCTestCase {
         XCTAssertEqual(Set(entries.map(\.id)).count, entries.count, "Each switch must control a distinct service")
     }
 
-    private func switches(enabled: Bool) -> [ServiceSwitch] {
-        ServiceRegistry.entries.map { ServiceSwitch(entry: $0, isEnabled: { enabled }, setEnabled: { _ in }) }
-    }
-
     /// The services that need Full Disk Access say so through their own
     /// permission; Browser History has no file picker to offer.
     func testFullDiskAccessServicesAreTheOnesThatDeclareIt() {
-        let configs = switches(enabled: true)
         XCTAssertEqual(
-            ServiceSwitch.fullDiskAccessNames(from: configs),
+            ServiceRegistry.entries.filter(\.service.permission.requiresFullDiskAccess).map(\.name),
             ["Browser History", "Call History", "Messages", "Notifications", "Screen Time"]
         )
         XCTAssertEqual(
@@ -57,5 +52,4 @@ final class ServiceRegistryTests: XCTestCase {
             MessageService.shared.permission.explanation?.hasSuffix("in the iMCP menu to choose its database.") == true
         )
     }
-
 }

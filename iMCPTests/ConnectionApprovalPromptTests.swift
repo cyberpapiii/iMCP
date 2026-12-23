@@ -28,12 +28,27 @@ final class ConnectionApprovalPromptTests: XCTestCase {
         XCTAssertEqual(asking.notice(at: start.addingTimeInterval(115)), "Declines automatically in about 10 seconds.")
     }
 
-    func testNoticeIsRewordedNoMoreOftenThanEveryTenSeconds() {
+    /// The window redraws the notice only after each wait `nextNoticeChange`
+    /// gives, so the wording must hold for the whole of it, on time or late.
+    func testTheNoticeHoldsUntilTheWindowRedrawsIt() {
         XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 120), 10)
         XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 95.5), 5.5)
-        XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 90.25), 10.25)
-        for remaining in stride(from: 0.5, through: 120, by: 0.5) {
-            XCTAssertGreaterThanOrEqual(ConnectionApprovalPrompt.nextNoticeChange(after: remaining), 1)
+        XCTAssertEqual(ConnectionApprovalPrompt.nextNoticeChange(after: 90.25), 10.25, "never a wait under a second")
+
+        for late in [0, 0.5] {
+            var remaining: TimeInterval = 120
+            while remaining > 0 {
+                let drawn = ConnectionApprovalPrompt.remainingText(remaining)
+                let wait = ConnectionApprovalPrompt.nextNoticeChange(after: remaining)
+                for elapsed in stride(from: 0.25, to: min(wait, remaining), by: 0.25) {
+                    XCTAssertEqual(
+                        ConnectionApprovalPrompt.remainingText(remaining - elapsed),
+                        drawn,
+                        "\(elapsed) s after a redraw with \(remaining) s left"
+                    )
+                }
+                remaining -= wait + late
+            }
         }
     }
 
@@ -53,13 +68,13 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testASecondRequestTakesOverTheSameWindow() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answersA: [ApprovalAnswer] = []
+        var answersB: [ApprovalAnswer] = []
 
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 1,
-            onApprove: { answers.append("approve A pair=\($0)") },
-            onDeny: { answers.append("deny A") }
+            onAnswer: { answersA.append($0) }
         )
         let window = controller.window
         XCTAssertEqual(window?.isVisible, true)
@@ -74,17 +89,17 @@ final class ConnectionApprovalPromptTests: XCTestCase {
         controller.showApprovalWindow(
             prompt(idB),
             waiting: 0,
-            onApprove: { answers.append("approve B pair=\($0)") },
-            onDeny: { answers.append("deny B") }
+            onAnswer: { answersB.append($0) }
         )
         XCTAssertTrue(controller.window === window)
         XCTAssertEqual(controller.model.prompt?.request.connectionID, idB)
         XCTAssertEqual(controller.model.prompt?.countText, "2 of 2")
         XCTAssertFalse(controller.model.pairOnApprove)
-        XCTAssertEqual(answers, [])
+        XCTAssertEqual(answersA + answersB, [])
 
         window?.close()
-        XCTAssertEqual(answers, ["deny B"])
+        XCTAssertEqual(answersA, [])
+        XCTAssertEqual(answersB, [.denied])
         XCTAssertNil(controller.model.prompt)
         XCTAssertEqual(
             NSApp.windows.filter { $0.title == "Connection Request" && $0.isVisible }.count,
@@ -95,12 +110,11 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testATimedOutPromptStaysToSaySoAndCannotBeAnswered() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answers: [ApprovalAnswer] = []
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 0,
-            onApprove: { _ in answers.append("approve") },
-            onDeny: { answers.append("deny") }
+            onAnswer: { answers.append($0) }
         )
 
         controller.showTimedOut()
@@ -114,12 +128,11 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testAPairedPromptStaysToSaySoAndCannotBeAnswered() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answers: [ApprovalAnswer] = []
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 0,
-            onApprove: { _ in answers.append("approve") },
-            onDeny: { answers.append("deny") }
+            onAnswer: { answers.append($0) }
         )
 
         controller.showPaired()
@@ -135,10 +148,10 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testANewRequestTakesOverAPairedPrompt() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        controller.showApprovalWindow(prompt(idA), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idA), waiting: 0, onAnswer: { _ in })
         controller.showPaired()
 
-        controller.showApprovalWindow(prompt(idB), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idB), waiting: 0, onAnswer: { _ in })
         XCTAssertEqual(controller.model.prompt?.request.connectionID, idB)
         XCTAssertEqual(controller.model.prompt?.phase, .asking)
     }
@@ -146,7 +159,7 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testAQueuedRequestRaisesTheCountOnTheOpenPrompt() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        controller.showApprovalWindow(prompt(idA), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idA), waiting: 0, onAnswer: { _ in })
         XCTAssertNil(controller.model.prompt?.countText)
         controller.updateWaiting(2)
         XCTAssertEqual(controller.model.prompt?.countText, "1 of 3")
@@ -171,7 +184,6 @@ final class PromptWindowLayoutTests: XCTestCase {
         let live = PairingCodeDisplay.live(code: "ABCDEFGH", expiresAt: expiresAt)
         XCTAssertEqual(live.expiring(at: expiresAt.addingTimeInterval(-1)), live)
         XCTAssertEqual(live.expiring(at: expiresAt), .ended(.expired))
-        XCTAssertEqual(live.ending(.exhausted(code: "ABCDEFGH")), .ended(.discarded))
         XCTAssertEqual(PairingCodeDisplay.ended(.expired).ending(.exhausted(code: "ABCDEFGH")), .ended(.expired))
         XCTAssertEqual(PairingCodeDisplay.Ending.expired.text, "Expired")
         XCTAssertEqual(PairingCodeDisplay.Ending.discarded.text, "No longer valid")

@@ -1,6 +1,5 @@
 import XCTest
 import OSLog
-import SQLite3
 
 @testable import iMCP
 
@@ -17,8 +16,10 @@ final class NotificationsServiceTests: XCTestCase {
             title: "Match"
         )
         let window = NotificationWindow(
-            start: Date(timeIntervalSinceReferenceDate: 150),
-            end: Date(timeIntervalSinceReferenceDate: 250),
+            dates: DateWindow(
+                start: Date(timeIntervalSinceReferenceDate: 150),
+                end: Date(timeIntervalSinceReferenceDate: 250)
+            ),
             app: "com.example.app",
             searchTerm: "match"
         )
@@ -46,20 +47,15 @@ final class NotificationsServiceTests: XCTestCase {
     /// a fixed number of rows and filtering afterwards lost it.
     func testASearchFindsAMacMatchOlderThanManyNewerRows() throws {
         let fixture = try makeLocalDatabaseFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(fixture.database.path, &handle), SQLITE_OK)
-        let db = try XCTUnwrap(handle)
         for id in Int64(4) ... 10 {
             try insertLocalRecord(
-                database: db,
+                into: fixture.database,
                 id: id,
                 deliveredAt: Double(id) * 100,
                 appID: 2,
                 content: notificationFixtureContent(title: "Filler", subtitle: nil, body: "Nothing")
             )
         }
-        sqlite3_close(db)
         let source = LocalNotificationSource(databasePath: fixture.database.path)
         let coordinator = NotificationFetchCoordinator(
             localFetch: { window, limit in source.fetch(window, limit: limit) },
@@ -126,12 +122,13 @@ final class NotificationsServiceTests: XCTestCase {
 
     func testLocalSourcePreservesIdentityContentAndDeliveredTimestamp() throws {
         let fixture = try makeLocalDatabaseFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
 
         let result = LocalNotificationSource(databasePath: fixture.database.path).fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 150),
-                end: Date(timeIntervalSinceReferenceDate: 250),
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 150),
+                    end: Date(timeIntervalSinceReferenceDate: 250)
+                ),
                 app: "com.example.second"
             ),
             limit: 10
@@ -150,7 +147,6 @@ final class NotificationsServiceTests: XCTestCase {
 
     func testLocalSourceDistinguishesEmptySuccessFromFailureAndRetainsMalformedContentRow() throws {
         let fixture = try makeLocalDatabaseFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
         let source = LocalNotificationSource(databasePath: fixture.database.path)
 
         let empty = source.fetch(
@@ -303,7 +299,6 @@ final class NotificationsServiceTests: XCTestCase {
             XCTAssertEqual(error as? RemoteNotificationStoreError, .malformed)
         }
         let fixture = try makeRemoteStoreFixture(apps: [])
-        defer { try? FileManager.default.removeItem(at: fixture) }
         try library.write(to: fixture.appendingPathComponent("Library.plist"))
         XCTAssertEqual(
             RemoteNotificationSource(rootURL: fixture).fetch(NotificationWindow()),
@@ -452,7 +447,6 @@ final class NotificationsServiceTests: XCTestCase {
         let fixture = try makeRemoteStoreFixture(
             apps: [("com.example.app", "71000000-0000-4000-8000-000000000007", nil)]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
         let snapshot = try RemoteNotificationFileReader.readLibrarySnapshot(below: fixture)
         let replacement = try NSKeyedArchiver.archivedData(
             withRootObject: ["com.example.other": "72000000-0000-4000-8000-000000000007"],
@@ -491,7 +485,6 @@ final class NotificationsServiceTests: XCTestCase {
                 ("com.example.empty", "30000000-0000-4000-8000-000000000003", nil),
             ]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let source = RemoteNotificationSource(rootURL: fixture)
         let all = source.fetch(NotificationWindow())
@@ -506,8 +499,10 @@ final class NotificationsServiceTests: XCTestCase {
 
         let filtered = source.fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 150),
-                end: Date(timeIntervalSinceReferenceDate: 250),
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 150),
+                    end: Date(timeIntervalSinceReferenceDate: 250)
+                ),
                 app: "com.example.second"
             )
         )
@@ -535,7 +530,6 @@ final class NotificationsServiceTests: XCTestCase {
             ],
             malformedApps: ["com.example.bad"]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture).fetch(
             NotificationWindow()
@@ -560,7 +554,6 @@ final class NotificationsServiceTests: XCTestCase {
             ],
             damagedMarkers: ["com.example.damaged": marker]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture).fetch(
             NotificationWindow(app: "com.example.damaged")
@@ -580,8 +573,10 @@ final class NotificationsServiceTests: XCTestCase {
 
         let windowed = RemoteNotificationSource(rootURL: fixture).fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 50),
-                end: Date(timeIntervalSinceReferenceDate: 150)
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 50),
+                    end: Date(timeIntervalSinceReferenceDate: 150)
+                )
             )
         )
         XCTAssertEqual(windowed.records.map(\.nativeIdentifier), ["valid"])
@@ -606,7 +601,6 @@ final class NotificationsServiceTests: XCTestCase {
             malformedApps: ["com.example.bad"],
             damagedMarkers: ["com.example.damaged": marker]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture).fetch(NotificationWindow())
         XCTAssertEqual(
@@ -701,7 +695,6 @@ final class NotificationsServiceTests: XCTestCase {
                 )
             ]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(
             rootURL: fixture,
@@ -736,10 +729,9 @@ final class NotificationsServiceTests: XCTestCase {
                 ),
             ]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture, limits: .init(maximumRecords: 1)).fetch(
-            NotificationWindow(start: Date(timeIntervalSinceReferenceDate: 300))
+            NotificationWindow(dates: DateWindow(start: Date(timeIntervalSinceReferenceDate: 300)))
         )
         XCTAssertTrue(result.records.isEmpty)
         XCTAssertTrue(result.outcome.isTruncated)
@@ -774,7 +766,6 @@ final class NotificationsServiceTests: XCTestCase {
                 ),
             ]
         )
-        defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture, limits: .init(maximumRecords: 1)).fetch(
             NotificationWindow()
@@ -788,7 +779,6 @@ final class NotificationsServiceTests: XCTestCase {
     /// both ways in: the grant, and choosing the database from the menu.
     func testAPermissionDenialTellsTheClientToGrantFullDiskAccessOrPickTheDatabase() async throws {
         let fixture = try makeLocalDatabaseFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.database.path)
         let expected =
             "iMCP cannot read notifications. Allow iMCP in System Settings > "
@@ -830,15 +820,10 @@ final class NotificationsServiceTests: XCTestCase {
     /// A row with no content is skipped, and does not count toward the limit.
     func testRowsWithoutContentDoNotUseUpTheLimit() throws {
         let fixture = try makeLocalDatabaseFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.directory) }
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(fixture.database.path, &handle), SQLITE_OK)
-        let db = try XCTUnwrap(handle)
-        XCTAssertEqual(
-            sqlite3_exec(db, "INSERT INTO record VALUES (4, 400, 1, NULL), (5, 500, 1, NULL);", nil, nil, nil),
-            SQLITE_OK
+        runSQL(
+            "INSERT INTO record VALUES (4, 400, 1, NULL), (5, 500, 1, NULL)",
+            inDatabaseAt: fixture.database.path
         )
-        sqlite3_close(db)
 
         let fetched = LocalNotificationSource(databasePath: fixture.database.path)
             .fetch(NotificationWindow(), limit: 2)
@@ -848,7 +833,7 @@ final class NotificationsServiceTests: XCTestCase {
     }
 
     func testOtherReadFailuresKeepTheGenericMessage() throws {
-        let absent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        let absent = temporaryDirectoryURL().path
         XCTAssertEqual(notificationSourceStatus(forUnreadableDatabaseAt: absent), .unavailable)
 
         XCTAssertThrowsError(
@@ -897,33 +882,23 @@ final class NotificationsServiceTests: XCTestCase {
     private func makeLocalDatabaseFixture() throws -> (directory: URL, database: URL) {
         let directory = try makeTemporaryDirectory()
         let database = directory.appendingPathComponent("db")
-
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(database.path, &handle), SQLITE_OK)
-        let db = try XCTUnwrap(handle)
-        defer { sqlite3_close(db) }
-
-        XCTAssertEqual(
-            sqlite3_exec(
-                db,
-                "CREATE TABLE app (app_id INTEGER PRIMARY KEY, identifier TEXT);"
-                    + "CREATE TABLE record (rec_id INTEGER PRIMARY KEY, delivered_date REAL, app_id INTEGER, data BLOB);"
-                    + "INSERT INTO app VALUES (1, 'com.example.first'), (2, 'com.example.second'), (3, 'com.example.malformed');",
-                nil,
-                nil,
-                nil
-            ),
-            SQLITE_OK
+        runSQL(
+            """
+            CREATE TABLE app (app_id INTEGER PRIMARY KEY, identifier TEXT);
+            CREATE TABLE record (rec_id INTEGER PRIMARY KEY, delivered_date REAL, app_id INTEGER, data BLOB);
+            INSERT INTO app VALUES (1, 'com.example.first'), (2, 'com.example.second'), (3, 'com.example.malformed');
+            """,
+            inDatabaseAt: database.path
         )
         try insertLocalRecord(
-            database: db,
+            into: database,
             id: 1,
             deliveredAt: 100,
             appID: 1,
             content: notificationFixtureContent(title: "First title", subtitle: nil, body: "First body")
         )
         try insertLocalRecord(
-            database: db,
+            into: database,
             id: 2,
             deliveredAt: 200,
             appID: 2,
@@ -933,7 +908,7 @@ final class NotificationsServiceTests: XCTestCase {
                 body: "Second body"
             )
         )
-        try insertLocalRecord(database: db, id: 3, deliveredAt: 300, appID: 3, content: Data([0x00, 0x01]))
+        insertLocalRecord(into: database, id: 3, deliveredAt: 300, appID: 3, content: Data([0x00, 0x01]))
         return (directory, database)
     }
 
@@ -1066,26 +1041,17 @@ final class NotificationsServiceTests: XCTestCase {
     }
 
     private func insertLocalRecord(
-        database: OpaquePointer,
+        into database: URL,
         id: Int64,
         deliveredAt: Double,
         appID: Int64,
         content: Data
-    ) throws {
-        var statement: OpaquePointer?
-        XCTAssertEqual(
-            sqlite3_prepare_v2(database, "INSERT INTO record VALUES (?, ?, ?, ?)", -1, &statement, nil),
-            SQLITE_OK
+    ) {
+        let blob = content.map { String(format: "%02x", $0) }.joined()
+        runSQL(
+            "INSERT INTO record VALUES (\(id), \(deliveredAt), \(appID), x'\(blob)')",
+            inDatabaseAt: database.path
         )
-        let query = try XCTUnwrap(statement)
-        defer { sqlite3_finalize(query) }
-        sqlite3_bind_int64(query, 1, id)
-        sqlite3_bind_double(query, 2, deliveredAt)
-        sqlite3_bind_int64(query, 3, appID)
-        _ = content.withUnsafeBytes { bytes in
-            sqlite3_bind_blob(query, 4, bytes.baseAddress, Int32(bytes.count), nil)
-        }
-        XCTAssertEqual(sqlite3_step(query), SQLITE_DONE)
     }
 }
 

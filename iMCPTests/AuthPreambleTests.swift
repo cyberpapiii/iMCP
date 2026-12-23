@@ -25,23 +25,6 @@ final class AuthPreambleTests: XCTestCase {
         )
     }
 
-    /// A pairing code makes the response frame variable length. If the parsed
-    /// length disagreed with the encoded size by even a byte, the
-    /// frame scanner would leave that byte in front of the next MCP message.
-    func testResponseFrameWithPairingCodeRoundTrip() throws {
-        let privateKey = P256.Signing.PrivateKey()
-        let challenge = AuthChallengeFrame(connectionID: connectionID)
-        let response = try AuthResponseFrame.sign(
-            challenge: challenge,
-            privateKey: privateKey,
-            pairingCode: "PAIR42"
-        )
-        let parsed = AuthResponseFrame.parse(response.encode())
-
-        XCTAssertEqual(parsed, .complete(response, length: response.encode().count))
-        XCTAssertEqual(parsed.frame?.pairingCode, "PAIR42")
-    }
-
     func testValidSignatureVerifies() throws {
         let privateKey = P256.Signing.PrivateKey()
         let challenge = AuthChallengeFrame(connectionID: connectionID)
@@ -100,9 +83,8 @@ final class AuthPreambleTests: XCTestCase {
 
     /// Fingerprints are persisted in the paired-client list and printed by
     /// `imcp-server --fingerprint`. Changing the hash input or the hex casing
-    /// unpairs every client on the machine.
-    /// A fixed key and the SHA-256 of its raw public key, computed outside
-    /// this code.
+    /// unpairs every client on the machine. The expected value is the SHA-256
+    /// of the fixed key's raw public key, computed outside this code.
     func testFingerprintIsAKnownAnswerForAFixedKey() throws {
         let privateKey = try P256.Signing.PrivateKey(rawRepresentation: Data(1 ... 32))
         XCTAssertEqual(
@@ -111,6 +93,9 @@ final class AuthPreambleTests: XCTestCase {
         )
     }
 
+    /// A pairing code makes the response frame variable length. If the parsed
+    /// length disagreed with the encoded size by even a byte, the
+    /// frame scanner would leave that byte in front of the next MCP message.
     func testPairingCodeLengthsSixThroughEightRoundTrip() throws {
         let privateKey = P256.Signing.PrivateKey()
         let challenge = AuthChallengeFrame(connectionID: connectionID)
@@ -127,25 +112,11 @@ final class AuthPreambleTests: XCTestCase {
         }
     }
 
-    /// Length 0 / 1 / 20 is a complete pairing-code extension, not an unpaired
-    /// frame. Returning a success here would make the scanner drop only the
-    /// fixed prefix and leave the claimed tail for the MCP scanner.
-    func testOutOfRangePairingCodeLengthReturnsNil() {
-        for length in [0, 1, 20] {
-            var frame = responseFramePrefix()
-            frame.append(UInt8(length))
-            frame.append(Data(repeating: 0x41, count: length))
-
-            XCTAssertEqual(
-                AuthResponseFrame.parse(frame),
-                .rejected,
-                "length \(length) must be rejected, not wait for a claimed tail"
-            )
-        }
-    }
-
-    /// The length byte is enough to reject. Waiting for an attacker-chosen
-    /// tail would both delay teardown and treat that length as authoritative.
+    /// An out-of-range length is a broken pairing-code extension, not an
+    /// unpaired frame: a success here would leave the claimed tail for the MCP
+    /// scanner. The length byte is enough to reject. Waiting for an
+    /// attacker-chosen tail would both delay teardown and treat that length as
+    /// authoritative.
     func testOutOfRangeLengthByteAloneIsRejectedCompleteFrame() {
         for length in [0, 1, 20] {
             var frame = responseFramePrefix()

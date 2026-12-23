@@ -13,12 +13,12 @@ final class LoopbackClient: @unchecked Sendable {
     /// Fails the test instead of hanging if the app never answers.
     static let deadline: Duration = .seconds(5)
 
-    private let connection: NWConnection
+    let connection: NWConnection
     private var buffer = Data()
     private var nextID = 1
     private(set) var challenge: AuthChallengeFrame?
 
-    private init(connection: NWConnection) {
+    init(connection: NWConnection) {
         self.connection = connection
     }
 
@@ -153,7 +153,7 @@ actor ApprovalPromptRecorder {
     private let answer: ApprovalAnswer
     private let cancellations = CountLatch()
 
-    init(answer: ApprovalAnswer = .approved(pair: false), gate: AsyncGate? = nil) {
+    init(answer: ApprovalAnswer = .approved(pair: false, access: .all), gate: AsyncGate? = nil) {
         self.answer = answer
         self.gate = gate
     }
@@ -212,7 +212,7 @@ extension XCTestCase {
             listener: nil,
             pairedClients: pairedClients,
             pairingCodes: pairingCodes,
-            entries: [],
+            catalog: Result { try ToolCatalog(entries: []) },
             clock: clock,
             pairedLookup: pairedLookup,
             prompt: prompt

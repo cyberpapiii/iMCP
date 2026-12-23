@@ -662,25 +662,34 @@ final class LocationService: Service {
         let bySubject = Dictionary(grouping: samples, by: LocationSubjectKey.person(of:))
         var describer = PointDescriber(addresses: addresses, venueLookup: venueLookup)
         var reports: [VisitReport] = []
-        for (_, personSamples) in bySubject.sorted(by: { $0.key < $1.key }) {
-            let person = personSamples.max(by: { $0.timestamp < $1.timestamp })?.personName ?? "Unknown"
-            // One device, not all of them: a Mac sitting at home and a phone out
-            // in the world would otherwise interleave into a timeline that
-            // teleports. The most-moved device is the one that was carried.
-            guard let chosen = VisitInference.mostMovedDevice(in: personSamples) else { continue }
-            let timeline = VisitInference.timeline(
-                deviceID: chosen,
-                samples: personSamples,
+        for (_, samples) in bySubject.sorted(by: { $0.key < $1.key }) {
+            let track = LocationTrack(
+                samples: samples,
                 range: range,
                 now: now,
                 places: places,
-                rules: VisitInference.Rules(minimumDwell: minimumDwell)
+                minimumDwell: minimumDwell
             )
-            for visit in timeline.visits {
-                reports.append(VisitReport(visit, person: person, description: await describer.describe(visit)))
-            }
+            reports += await Self.reports(of: track, person: track.person ?? "Unknown", describer: &describer)
         }
         return reports.sorted { $0.arrival < $1.arrival }
+    }
+
+    private static func reports(
+        of track: LocationTrack,
+        person: String,
+        describer: inout PointDescriber
+    ) async -> [VisitReport] {
+        var reports: [VisitReport] = []
+        for visit in track.timeline.visits {
+            let description = await describer.describe(
+                latitude: visit.latitude,
+                longitude: visit.longitude,
+                match: visit.match
+            )
+            reports.append(VisitReport(visit, person: person, description: description))
+        }
+        return reports
     }
 
     // MARK: - Timeline and now
@@ -689,20 +698,15 @@ final class LocationService: Service {
         let places = try await historyStore.places(includePeople: false)
         let recording = try await historyStore.deviceRecording()
         let health = await health(now: now, latestFixAt: recording?.latest.timestamp)
-        let rules = VisitInference.Rules(minimumDwell: minimumDwell)
         let track = try await LocationTrack.read(
             from: historyStore,
             range: range,
             now: now,
             places: places,
-            rules: rules
+            minimumDwell: minimumDwell
         )
         let person = track.person ?? "Me"
         var describer = PointDescriber(addresses: addresses, venueLookup: venueLookup)
-        var visits: [VisitReport] = []
-        for visit in track.timeline.visits {
-            visits.append(VisitReport(visit, person: person, description: await describer.describe(visit)))
-        }
         let timeline = track.timeline
         return TimelineReport(
             person: person,
@@ -715,14 +719,14 @@ final class LocationService: Service {
                 firstSampleAt: timeline.firstSampleAt?.localISO8601,
                 lastSampleAt: timeline.lastSampleAt?.localISO8601,
                 expectedIntervalMinutes: LocationPolicy.expectedIntervalMinutes,
-                gapThresholdMinutes: Int(rules.maximumGap / 60),
+                gapThresholdMinutes: Int(VisitInference.maximumGap / 60),
                 recordingBeganAt: recording?.began.localISO8601,
                 periodPredatesRecording: recording.map { range.lowerBound < $0.began } ?? true
             ),
             gaps: timeline.gaps.map {
                 GapReport(from: $0.from.localISO8601, to: $0.to.localISO8601, minutes: Int($0.duration / 60))
             },
-            visits: visits,
+            visits: await Self.reports(of: track, person: person, describer: &describer),
             health: HealthReport(health, iCloudDetail: await iCloudDetail()),
             note: Self.coverageNote(timeline: timeline, recordingBegan: recording?.began, range: range, now: now)
         )
@@ -788,7 +792,11 @@ final class LocationService: Service {
                 )
             }
             let description = await fix.asyncMap {
-                await describer.describe(latitude: $0.latitude, longitude: $0.longitude, places: places)
+                await describer.describe(
+                    latitude: $0.latitude,
+                    longitude: $0.longitude,
+                    match: VisitInference.match(latitude: $0.latitude, longitude: $0.longitude, in: places)
+                )
             }
             return NowReport(
                 person: snapshot.people.first(where: \.isMe)?.name ?? "Me",
@@ -834,7 +842,7 @@ final class LocationService: Service {
                 description: await describer.describe(
                     latitude: last.latitude,
                     longitude: last.longitude,
-                    places: places
+                    match: VisitInference.match(latitude: last.latitude, longitude: last.longitude, in: places)
                 ),
                 now: now,
                 health: HealthReport(

@@ -20,14 +20,8 @@ final class ConnectClientWindowTests: XCTestCase {
         }
     }
 
-    func testConnectSnippetsAllCarryTheServerPath() throws {
+    func testTheJSONSnippetParsesAndNamesTheServer() throws {
         let path = "/Applications/iMCP.app/Contents/MacOS/imcp-server"
-        for client in ConnectClientSnippets.Client.allCases {
-            XCTAssertTrue(
-                ConnectClientSnippets.snippet(for: client, serverPath: path).contains(path),
-                "\(client) snippet lost the path"
-            )
-        }
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(ConnectClientSnippets.json(serverPath: path).utf8))
                 as? [String: Any]

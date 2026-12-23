@@ -183,18 +183,13 @@ actor LocationSampler {
     }
 
     static func samples(from snapshot: FindMySnapshot, chosen: String?) -> [LocationSample] {
-        let owners = snapshot.owners
-        guard let phone = phoneToTrack(in: snapshot, chosen: chosen) else { return [] }
-        return [phone].compactMap { device in
-            guard let fix = device.location else { return nil }
-            let owner = owners[device.id]
-            return LocationSample(
+        guard let phone = phoneToTrack(in: snapshot, chosen: chosen), let fix = phone.location else { return [] }
+        let owner = snapshot.owners[phone.id]
+        return [
+            LocationSample(
                 provider: LocationSampleProvider.web,
-                subjectID: device.id,
-                subjectKind: LocationSubjectKind.device,
-                sourceDeviceID: device.id,
-                deviceID: device.id,
-                deviceName: device.name,
+                deviceID: phone.id,
+                deviceName: phone.name,
                 personName: owner?.name ?? "Unknown",
                 isMe: owner?.isMe ?? false,
                 latitude: fix.latitude,
@@ -203,10 +198,9 @@ actor LocationSampler {
                 positionType: fix.positionType,
                 timestamp: fix.timestamp
             )
-        }
+        ]
     }
 
-    /// The signed-in user's iPhones.
     static func ownPhones(in snapshot: FindMySnapshot) -> [FindMyDevice] {
         let currentUserDeviceIDs = Set(
             snapshot.people.first(where: \.isMe)?.devices.map(\.id) ?? []
@@ -237,9 +231,6 @@ actor LocationSampler {
         fixes.map { fix in
             LocationSample(
                 provider: LocationSampleProvider.people,
-                subjectID: fix.identifier,
-                subjectKind: LocationSubjectKind.person,
-                sourceDeviceID: nil,
                 deviceID: fix.identifier,
                 deviceName: "Find My People",
                 personName: fix.name,

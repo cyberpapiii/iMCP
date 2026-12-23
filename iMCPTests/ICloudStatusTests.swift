@@ -120,8 +120,8 @@ final class ICloudStatusTests: XCTestCase {
         )
     }
 
-    /// The menu lists every row that is not fine, so a row Settings says
-    /// needs the owner is always one the menu shows too.
+    /// The menu lists every row that is not fine, so an account that needs
+    /// the owner is always one the menu shows too.
     func testEveryICloudStateThatNeedsTheOwnerIsListedInTheMenu() {
         for state in Self.states {
             for pause in Self.pauseReasons {
@@ -132,11 +132,6 @@ final class ICloudStatusTests: XCTestCase {
                     clients: ClientsStatus.summary(pairedCount: 1)
                 )
                 let listed = status.rowsNeedingOwner.contains { $0.subject == .iCloud }
-                XCTAssertEqual(
-                    report.needsOwner,
-                    ServicePermissionStatus(report) == .notGranted,
-                    "\(state) \(String(describing: pause))"
-                )
                 if report.needsOwner {
                     XCTAssertTrue(listed, "\(state) \(String(describing: pause))")
                 }

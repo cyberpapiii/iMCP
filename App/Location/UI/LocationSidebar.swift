@@ -3,10 +3,10 @@ import SwiftUI
 struct LocationSidebar: View, Equatable {
     /// Not observed: the values below are what this view draws.
     let model: LocationWindowModel
-    let summary: String?
+    let summary: LocationTimelineItems.Summary
     let range: Range<Date>?
     let items: [LocationTimelineItems.Item]
-    let lookups: [String: LocationTimelineItems.StopLookup]
+    let lookups: [String: SpotLookup]
     let isLoading: Bool
 
     nonisolated static func == (lhs: LocationSidebar, rhs: LocationSidebar) -> Bool {
@@ -18,11 +18,10 @@ struct LocationSidebar: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             // Present from the first frame, so the list below never moves down.
             // The device is the title; what was found is the line under it.
-            let parts = (summary ?? "Reading the recorded history…").split(separator: " · ", maxSplits: 1)
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                Text(parts.first.map(String.init) ?? "")
+                Text(summary.device)
                     .font(DesignTokens.Typography.sectionHeader)
-                Text(parts.count > 1 ? String(parts[1]) : " ")
+                Text(summary.detail)
                     .font(DesignTokens.Typography.detail)
                     .foregroundStyle(.secondary)
             }
@@ -137,7 +136,7 @@ private struct StopRow: View, Equatable {
     let visit: Visit
     let recurrence: Int
     /// Nil while an unnamed stop is still being looked up.
-    let lookup: LocationTimelineItems.StopLookup?
+    let lookup: SpotLookup?
 
     nonisolated static func == (lhs: StopRow, rhs: StopRow) -> Bool {
         lhs.visit == rhs.visit && lhs.recurrence == rhs.recurrence && lhs.lookup == rhs.lookup
@@ -188,8 +187,8 @@ private struct StopRow: View, Equatable {
             .padding(.leading, DesignTokens.Size.statusIcon + DesignTokens.Spacing.sm)
             if visit.place == nil {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                    if let near = visit.nearestPlace, let meters = visit.nearestPlaceMeters {
-                        Text(StayName.distance(meters, from: near.name))
+                    if let near = visit.match.nearest {
+                        Text(StayName.distance(near.meters, from: near.place.name))
                             .font(DesignTokens.Typography.detail)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

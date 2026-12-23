@@ -108,14 +108,9 @@ struct LocationDataLifecycle: Sendable {
         } catch {
             throw FindMyPeopleLifecycleError.historyPurgeFailed
         }
-        let cleared = await readiness.clearSecrets()
+        let secretsCleared = await readiness.clearSecrets()
         let setupCleared = (try? await clearPreparedHandoff()) != nil
-        guard cleared.databaseKeyCleared && cleared.identitySecretCleared else {
-            throw FindMyPeopleLifecycleError.secretPurgeFailed(
-                databaseKeyCleared: cleared.databaseKeyCleared,
-                identitySecretCleared: cleared.identitySecretCleared
-            )
-        }
+        guard secretsCleared else { throw FindMyPeopleLifecycleError.secretPurgeFailed }
         guard setupCleared else { throw FindMyPeopleLifecycleError.setupPurgeFailed }
     }
 }

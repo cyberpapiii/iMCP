@@ -4,12 +4,13 @@ import JSONSchema
 import MCP
 import Ontology
 
-public enum ToolResult: Sendable {
+enum ToolResult: Sendable {
     case json(Data)
-    case binary(mimeType: String, data: Data)
+    case image(ImageFormat, Data)
+    case audio(mimeType: String, Data)
 }
 
-public struct Tool: Sendable {
+struct Tool: Sendable {
     let name: String
     let description: String
     let inputSchema: JSONSchema
@@ -117,7 +118,7 @@ public struct Tool: Sendable {
         return copy
     }
 
-    public func callAsFunction(_ input: [String: Value]) async throws -> ToolResult {
+    func callAsFunction(_ input: [String: Value]) async throws -> ToolResult {
         try await invoke(input, recheck: {})
     }
 

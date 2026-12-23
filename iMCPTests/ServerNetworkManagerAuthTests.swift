@@ -82,7 +82,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     /// reduced to one clean line.
     func testUnknownVerifiedFingerprintIsAskedAboutWithItsKey() async throws {
         let key = P256.Signing.PrivateKey()
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all))
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         let client = try await connect(to: manager)
@@ -101,7 +101,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
 
     /// A client with no AUTH-RESPONSE at all is asked about, with no key to pair.
     func testClientWithoutAuthResponseIsAskedAboutWithNoKey() async throws {
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: true))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: true, access: .all))
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         let client = try await connect(to: manager)
@@ -115,7 +115,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
 
     func testApprovingWithPairSavesTheVerifiedKey() async throws {
         let key = P256.Signing.PrivateKey()
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: true))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: true, access: .all))
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         let client = try await connect(to: manager)
@@ -141,7 +141,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
         let key = P256.Signing.PrivateKey()
         let fingerprint = AuthPreamble.clientPublicKeyFingerprint(from: key.publicKey)
         let issuer = PairingCodeIssuer()
-        let issued = await issuer.issue()
+        let issued = await issuer.issue(access: .all)
         let prompt = ApprovalPromptRecorder(answer: .denied)
         let manager = await makeServerNetworkManager(storage: storage(), pairingCodes: issuer, prompt: prompt.prompt)
 
@@ -175,7 +175,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
             gate.signal()
         }
         let key = P256.Signing.PrivateKey()
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all))
         let manager = await makeServerNetworkManager(
             storage: storage(),
             pairedLookup: .milliseconds(100),
@@ -200,7 +200,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
         let clock = TestClock()
         let key = P256.Signing.PrivateKey()
         let issuer = PairingCodeIssuer()
-        let issued = await issuer.issue()
+        let issued = await issuer.issue(access: .all)
         let manager = await makeServerNetworkManager(
             storage: storage(),
             pairingCodes: issuer,
@@ -237,7 +237,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
         let manager = await makeServerNetworkManager(
             storage: storage(),
             clock: clock.wallClock,
-            prompt: ApprovalPromptRecorder(answer: .approved(pair: true), gate: gate).prompt
+            prompt: ApprovalPromptRecorder(answer: .approved(pair: true, access: .all), gate: gate).prompt
         )
         let saveGate = DispatchSemaphore(value: 0)
         keychain.saveGate = saveGate
@@ -267,7 +267,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     func testDroppedConnectionLeavesNoPairingCodeTrust() async throws {
         let key = P256.Signing.PrivateKey()
         let issuer = PairingCodeIssuer()
-        let issued = await issuer.issue()
+        let issued = await issuer.issue(access: .all)
         let prompt = ApprovalPromptRecorder(answer: .denied)
         let manager = await makeServerNetworkManager(storage: storage(), pairingCodes: issuer, prompt: prompt.prompt)
 
@@ -289,7 +289,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     /// would hand a permanent grant to whoever guessed at it.
     func testWrongPairingCodeDoesNotAutoPair() async throws {
         let issuer = PairingCodeIssuer()
-        _ = await issuer.issue()
+        _ = await issuer.issue(access: .all)
         let prompt = ApprovalPromptRecorder(answer: .denied)
         let manager = await makeServerNetworkManager(storage: storage(), pairingCodes: issuer, prompt: prompt.prompt)
 
@@ -305,7 +305,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     /// A response that fails verification is not an unknown client; it is a
     /// broken or forged handshake, and the user must not be asked about it.
     func testInvalidSignatureIsDeniedWithoutPrompting() async throws {
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false))
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all))
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         let client = try await connect(to: manager)
@@ -326,7 +326,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
         let pairedKey = P256.Signing.PrivateKey()
         try pair(pairedKey)
         let gate = AsyncGate()
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false), gate: gate)
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all), gate: gate)
         let manager = await makeServerNetworkManager(storage: storage(), prompt: prompt.prompt)
 
         var waiting: [Task<Void, Error>] = []
@@ -364,13 +364,13 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     /// unpaired client is still asked about rather than denied.
     func testAnApprovedSessionSavingItsPairingFreesItsApprovalSlot() async throws {
         let gate = AsyncGate()
-        let recorder = ApprovalPromptRecorder(answer: .approved(pair: false), gate: gate)
+        let recorder = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all), gate: gate)
         let saverName = "Saver"
         // Later lookups queue behind the held save, so they give up quickly
         // and count as unpaired (decision 38).
         let manager = await makeServerNetworkManager(storage: storage(), pairedLookup: .milliseconds(100)) {
             request in
-            request.clientName == saverName ? .approved(pair: true) : await recorder.ask(request)
+            request.clientName == saverName ? .approved(pair: true, access: .all) : await recorder.ask(request)
         }
         let saveGate = DispatchSemaphore(value: 0)
         keychain.saveGate = saveGate
@@ -427,7 +427,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     func testTheSetupDeadlineClosesAStalledSessionButNotOneOnThePrompt() async throws {
         let clock = TestClock()
         let gate = AsyncGate()
-        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false), gate: gate)
+        let prompt = ApprovalPromptRecorder(answer: .approved(pair: false, access: .all), gate: gate)
         let manager = await makeServerNetworkManager(storage: storage(), clock: clock.wallClock, prompt: prompt.prompt)
         let setup = HandshakeDeadline.setup
 
@@ -461,11 +461,11 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
         let subscription = store.pairingOutcomes.sink { routes.append($0.route) }
         defer { subscription.cancel() }
         let issuer = PairingCodeIssuer()
-        let issued = issuer.issue()
+        let issued = issuer.issue(access: .all)
         let manager = makeServerNetworkManager(
             pairedClients: store,
             pairingCodes: issuer,
-            prompt: ApprovalPromptRecorder(answer: .approved(pair: true)).prompt
+            prompt: ApprovalPromptRecorder(answer: .approved(pair: true, access: .all)).prompt
         )
 
         let byCode = try await connect(to: manager)

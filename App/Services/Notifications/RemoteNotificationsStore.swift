@@ -32,6 +32,17 @@ struct NotificationSourceOutcome: Equatable {
 struct NotificationSourceResult: Equatable {
     let records: [NormalizedNotificationRecord]
     let outcome: NotificationSourceOutcome
+
+    static func failed(
+        _ source: NotificationRecordSource,
+        _ status: NotificationSourceStatus,
+        isTruncated: Bool = false
+    ) -> Self {
+        Self(
+            records: [],
+            outcome: NotificationSourceOutcome(source: source, status: status, isTruncated: isTruncated)
+        )
+    }
 }
 
 struct NormalizedNotificationRecord: Equatable {
@@ -105,12 +116,9 @@ struct RemoteNotificationArchiveDecoder {
 
     func decodeLibraryMappings(_ data: Data) throws -> [String: String] {
         let archive = try graph(from: data)
-        let root = try archive.rootDictionary(maximumDepth: limits.maximumGraphDepth)
         var mappings: [String: String] = [:]
-        for (key, value) in root {
-            guard let directory = try archive.string(value, maximumDepth: limits.maximumGraphDepth) else {
-                throw RemoteNotificationStoreError.malformed
-            }
+        for (key, value) in try archive.rootDictionary() {
+            guard let directory = try archive.string(value) else { throw RemoteNotificationStoreError.malformed }
             guard RemoteNotificationFileReader.isValidMappedDirectory(directory) else {
                 throw RemoteNotificationStoreError.invalidMappedDirectory
             }
@@ -125,22 +133,16 @@ struct RemoteNotificationArchiveDecoder {
     ) throws -> [NormalizedNotificationRecord] {
         guard !bundleIdentifier.isEmpty else { throw RemoteNotificationStoreError.malformed }
         let archive = try graph(from: data)
-        let objects = try archive.rootArray(maximumDepth: limits.maximumGraphDepth)
+        let objects = try archive.rootArray()
         guard objects.count <= limits.maximumRecords else { throw RemoteNotificationStoreError.exceededLimit }
 
         var identifiers: Set<String> = []
         return try objects.map { object in
-            let fields = try archive.dictionary(object, maximumDepth: limits.maximumGraphDepth)
+            let fields = try archive.dictionary(object)
             guard
-                let nativeIdentifier = try archive.string(
-                    fields["AppNotificationIdentifier"],
-                    maximumDepth: limits.maximumGraphDepth
-                ),
+                let nativeIdentifier = try archive.string(fields["AppNotificationIdentifier"]),
                 !nativeIdentifier.isEmpty,
-                let createdAt = try archive.date(
-                    fields["AppNotificationCreationDate"],
-                    maximumDepth: limits.maximumGraphDepth
-                )
+                let createdAt = try archive.date(fields["AppNotificationCreationDate"])
             else {
                 throw RemoteNotificationStoreError.malformed
             }
@@ -148,21 +150,9 @@ struct RemoteNotificationArchiveDecoder {
                 throw RemoteNotificationStoreError.malformed
             }
 
-            let title = try archive.freeText(
-                fields["AppNotificationTitle"],
-                field: .title,
-                maximumDepth: limits.maximumGraphDepth
-            )
-            let subtitle = try archive.freeText(
-                fields["AppNotificationSubtitle"],
-                field: .subtitle,
-                maximumDepth: limits.maximumGraphDepth
-            )
-            let body = try archive.freeText(
-                fields["AppNotificationMessage"],
-                field: .body,
-                maximumDepth: limits.maximumGraphDepth
-            )
+            let title = try archive.freeText(fields["AppNotificationTitle"], field: .title)
+            let subtitle = try archive.freeText(fields["AppNotificationSubtitle"], field: .subtitle)
+            let body = try archive.freeText(fields["AppNotificationMessage"], field: .body)
             return NormalizedNotificationRecord(
                 source: .iphone,
                 nativeIdentifier: nativeIdentifier,
@@ -188,7 +178,7 @@ struct RemoteNotificationArchiveDecoder {
             maximumDepth: limits.maximumGraphDepth
         )
         let root = try parser.parse()
-        return try KeyedArchiveGraph(root: root)
+        return try KeyedArchiveGraph(root: root, maximumDepth: limits.maximumGraphDepth)
     }
 }
 
@@ -374,10 +364,10 @@ struct RemoteNotificationSource {
             } catch let error as RemoteNotificationStoreError {
                 return result(for: error)
             } catch {
-                return makeResult([], .malformed, false)
+                return .failed(.iphone, .malformed)
             }
         }
-        return makeResult([], .changedDuringRead, false)
+        return .failed(.iphone, .changedDuringRead)
     }
 
     private func fetchStable(_ window: NotificationWindow) throws -> NotificationSourceResult {
@@ -420,7 +410,7 @@ struct RemoteNotificationSource {
                 ).decodeDeliveredNotifications(data, bundleIdentifier: bundleIdentifier)
                 decodedRecordCount += decoded.count
                 records.append(
-                    contentsOf: decoded.filter { window.contains($0.occurredAt) && window.matchesSearch($0) }
+                    contentsOf: decoded.filter { window.dates.contains($0.occurredAt) && window.matchesSearch($0) }
                 )
             } catch RemoteNotificationStoreError.exceededLimit {
                 degraded = true
@@ -447,23 +437,12 @@ struct RemoteNotificationSource {
 
     private func result(for error: RemoteNotificationStoreError) -> NotificationSourceResult {
         switch error {
-        case .denied: return makeResult([], .denied, false)
-        case .unavailable: return makeResult([], .unavailable, false)
-        case .changedDuringRead: return makeResult([], .changedDuringRead, false)
-        case .exceededLimit: return makeResult([], .unavailable, true)
-        case .malformed, .invalidMappedDirectory: return makeResult([], .malformed, false)
+        case .denied: return .failed(.iphone, .denied)
+        case .unavailable: return .failed(.iphone, .unavailable)
+        case .changedDuringRead: return .failed(.iphone, .changedDuringRead)
+        case .exceededLimit: return .failed(.iphone, .unavailable, isTruncated: true)
+        case .malformed, .invalidMappedDirectory: return .failed(.iphone, .malformed)
         }
-    }
-
-    private func makeResult(
-        _ records: [NormalizedNotificationRecord],
-        _ status: NotificationSourceStatus,
-        _ truncated: Bool
-    ) -> NotificationSourceResult {
-        NotificationSourceResult(
-            records: records,
-            outcome: NotificationSourceOutcome(source: .iphone, status: status, isTruncated: truncated)
-        )
     }
 
     private func readDeliveredArchive(
@@ -683,8 +662,9 @@ private struct BinaryPropertyListParser {
 private struct KeyedArchiveGraph {
     let objects: [BinaryPlistValue]
     let rootReference: BinaryPlistValue
+    let maximumDepth: Int
 
-    init(root: BinaryPlistValue) throws {
+    init(root: BinaryPlistValue, maximumDepth: Int) throws {
         guard let archive = root.stringDictionary,
             case .string("NSKeyedArchiver")? = archive["$archiver"],
             case .array(let objects)? = archive["$objects"],
@@ -693,50 +673,48 @@ private struct KeyedArchiveGraph {
         else { throw RemoteNotificationStoreError.malformed }
         self.objects = objects
         self.rootReference = rootReference
+        self.maximumDepth = maximumDepth
     }
 
-    func rootArray(maximumDepth: Int) throws -> [BinaryPlistValue] {
-        try array(rootReference, maximumDepth: maximumDepth)
+    func rootArray() throws -> [BinaryPlistValue] {
+        try array(rootReference)
     }
 
-    func rootDictionary(maximumDepth: Int) throws -> [String: BinaryPlistValue] {
-        try dictionary(rootReference, maximumDepth: maximumDepth)
+    func rootDictionary() throws -> [String: BinaryPlistValue] {
+        try dictionary(rootReference)
     }
 
-    func array(_ value: BinaryPlistValue, maximumDepth: Int) throws -> [BinaryPlistValue] {
-        let object = try dereference(value, depth: 0, maximumDepth: maximumDepth)
+    func array(_ value: BinaryPlistValue) throws -> [BinaryPlistValue] {
+        let object = try dereference(value)
         if case .string("$null") = object { return [] }
         if case .array(let values) = object { return values }
         guard let fields = object.stringDictionary,
-            try className(fields, maximumDepth: maximumDepth) == "NSArray"
-                || className(fields, maximumDepth: maximumDepth) == "NSMutableArray",
+            try className(fields) == "NSArray" || className(fields) == "NSMutableArray",
             case .array(let values)? = fields["NS.objects"]
         else { throw RemoteNotificationStoreError.malformed }
         return values
     }
 
-    func dictionary(_ value: BinaryPlistValue, maximumDepth: Int) throws -> [String: BinaryPlistValue] {
-        let object = try dereference(value, depth: 0, maximumDepth: maximumDepth)
+    func dictionary(_ value: BinaryPlistValue) throws -> [String: BinaryPlistValue] {
+        let object = try dereference(value)
         guard let fields = object.stringDictionary else { throw RemoteNotificationStoreError.malformed }
         if fields["NS.keys"] == nil { return fields }
-        let name = try className(fields, maximumDepth: maximumDepth)
+        let name = try className(fields)
         guard name == "NSDictionary" || name == "NSMutableDictionary",
             case .array(let keys)? = fields["NS.keys"],
             case .array(let values)? = fields["NS.objects"], keys.count == values.count
         else { throw RemoteNotificationStoreError.malformed }
         var result: [String: BinaryPlistValue] = [:]
         for (key, value) in zip(keys, values) {
-            guard let text = try string(key, maximumDepth: maximumDepth) else {
-                throw RemoteNotificationStoreError.malformed
-            }
+            guard let text = try string(key) else { throw RemoteNotificationStoreError.malformed }
             result[text] = value
         }
         return result
     }
 
-    func string(_ value: BinaryPlistValue?, maximumDepth: Int) throws -> String? {
+    func string(_ value: BinaryPlistValue?) throws -> String? {
         guard let value else { return nil }
-        let object = try dereference(value, depth: 0, maximumDepth: maximumDepth)
+        let object = try dereference(value)
         if case .string("$null") = object { return nil }
         guard case .string(let text) = object else { throw RemoteNotificationStoreError.malformed }
         return text
@@ -745,13 +723,9 @@ private struct KeyedArchiveGraph {
     /// Reads a notification's title, subtitle, or body. Unlike `string`, it
     /// keeps invalid UTF-16 as evidence so one damaged preview cannot hide the
     /// record or the rest of its app's archive.
-    func freeText(
-        _ value: BinaryPlistValue?,
-        field: DamagedNotificationText.Field,
-        maximumDepth: Int
-    ) throws -> ArchivedFreeText? {
+    func freeText(_ value: BinaryPlistValue?, field: DamagedNotificationText.Field) throws -> ArchivedFreeText? {
         guard let value else { return nil }
-        switch try dereference(value, depth: 0, maximumDepth: maximumDepth) {
+        switch try dereference(value) {
         case .string("$null"): return nil
         case .string(let text): return .text(text)
         case .damagedUTF16(let codeUnits):
@@ -760,15 +734,15 @@ private struct KeyedArchiveGraph {
         }
     }
 
-    func date(_ value: BinaryPlistValue?, maximumDepth: Int) throws -> Date? {
+    func date(_ value: BinaryPlistValue?) throws -> Date? {
         guard let value else { return nil }
-        let object = try dereference(value, depth: 0, maximumDepth: maximumDepth)
+        let object = try dereference(value)
         if case .string("$null") = object { return nil }
         if case .date(let date) = object { return date }
-        guard let fields = object.stringDictionary, try className(fields, maximumDepth: maximumDepth) == "NSDate",
+        guard let fields = object.stringDictionary, try className(fields) == "NSDate",
             let timeValue = fields["NS.time"]
         else { throw RemoteNotificationStoreError.malformed }
-        let resolved = try dereference(timeValue, depth: 1, maximumDepth: maximumDepth)
+        let resolved = try dereference(timeValue, depth: 1)
         switch resolved {
         case .real(let seconds): return Date(timeIntervalSinceReferenceDate: seconds)
         case .integer(let seconds): return Date(timeIntervalSinceReferenceDate: TimeInterval(seconds))
@@ -776,24 +750,20 @@ private struct KeyedArchiveGraph {
         }
     }
 
-    private func className(_ fields: [String: BinaryPlistValue], maximumDepth: Int) throws -> String {
+    private func className(_ fields: [String: BinaryPlistValue]) throws -> String {
         guard let classReference = fields["$class"],
-            let classFields = try dereference(classReference, depth: 0, maximumDepth: maximumDepth).stringDictionary,
+            let classFields = try dereference(classReference).stringDictionary,
             case .string(let name)? = classFields["$classname"]
         else { throw RemoteNotificationStoreError.malformed }
         return name
     }
 
-    private func dereference(
-        _ value: BinaryPlistValue,
-        depth: Int,
-        maximumDepth: Int
-    ) throws -> BinaryPlistValue {
+    private func dereference(_ value: BinaryPlistValue, depth: Int = 0) throws -> BinaryPlistValue {
         guard depth <= maximumDepth else { throw RemoteNotificationStoreError.exceededLimit }
         guard case .uid(let index) = value else { return value }
         guard objects.indices.contains(index) else { throw RemoteNotificationStoreError.malformed }
         let object = objects[index]
-        if case .uid = object { return try dereference(object, depth: depth + 1, maximumDepth: maximumDepth) }
+        if case .uid = object { return try dereference(object, depth: depth + 1) }
         return object
     }
 }

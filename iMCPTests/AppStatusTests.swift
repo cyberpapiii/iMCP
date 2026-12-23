@@ -165,7 +165,6 @@ final class AppStatusTests: XCTestCase {
         AppStatusModel(
             sources: AppStatusModel.Sources(
                 switches: { switches },
-                locationEnabled: { false },
                 iCloud: { _ in ICloudStatus.report(state: .signedOut, lastRenewedAt: nil) },
                 pairedClientCount: { 1 },
                 fullDiskAccessGranted: fullDiskAccessGranted,
@@ -360,9 +359,8 @@ final class AppStatusTests: XCTestCase {
         let status = appStatus(fullDiskAccessGranted: false, iCloud: .needsReauthentication, pairedCount: nil)
         XCTAssertEqual(status.rowsNeedingOwner.map(\.destination), [.fullDiskAccessPane, .iCloudSignIn, .settings])
         XCTAssertEqual(
-            status.rowsNeedingOwner.map(\.hint),
+            status.rowsNeedingOwner.map(\.destination.hint),
             ["Opens Full Disk Access in System Settings", "Opens the iCloud sign-in window", "Opens Settings"]
         )
     }
-
 }

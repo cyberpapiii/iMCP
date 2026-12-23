@@ -3,7 +3,6 @@ import OSLog
 
 /// Fixed-size process totals. No client, service, argument, result or error strings.
 struct ToolMetrics: Sendable {
-    enum Outcome { case success, failed, busy, cancelled }
     private(set) var calls = 0
     private(set) var failed = 0
     private(set) var cancelled = 0
@@ -12,13 +11,13 @@ struct ToolMetrics: Sendable {
     private(set) var payloadBytes: UInt64 = 0
     private(set) var latency = Array(repeating: 0, count: 6)
 
-    mutating func record(_ outcome: Outcome, elapsed: Duration, active: Int, bytes: Int) {
+    mutating func record(_ failure: ToolErrorKind?, elapsed: Duration, active: Int, bytes: Int) {
         calls += 1
         highWater = max(active, highWater)
         payloadBytes &+= UInt64(bytes)
-        switch outcome {
-        case .success: break
-        case .failed: failed += 1
+        switch failure {
+        case nil: break
+        case .invalidInput, .execution: failed += 1
         case .cancelled: cancelled += 1
         case .busy: busy += 1
         }

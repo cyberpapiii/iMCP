@@ -11,9 +11,9 @@ struct ContentView: View {
     let guidance: GuidanceRouter
 
     var body: some View {
-        let enabledIDs = serverController.enabledServiceIDs
+        let enabledServices = serverController.enabledServices
         let isServerEnabled = serverController.isServerEnabled
-        let locationIsEnabled = serverController.isLocationEnabled
+        let locationIsEnabled = enabledServices.contains(.location)
         let troubledRows = appStatus.status.rowsNeedingOwner
         let serviceAccess = appStatus.status.serviceAccess
 
@@ -25,15 +25,8 @@ struct ContentView: View {
             if !troubledRows.isEmpty {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     ForEach(troubledRows) { row in
-                        statusRow(
-                            level: row.summary.level,
-                            title: row.summary.title,
-                            detail: row.summary.detail,
-                            hint: row.hint
-                        ) {
-                            open(row.destination)
-                        }
-                        .transition(.reveal())
+                        statusRow(row)
+                            .transition(.reveal())
                     }
                 }
                 .padding(.top, Spacing.sm)
@@ -46,7 +39,7 @@ struct ContentView: View {
                     inset(Divider())
                         .padding(.bottom, Spacing.xs)
 
-                    // The tiles take `enabledIDs` and `serviceAccess` from
+                    // The tiles take `enabledServices` and `serviceAccess` from
                     // outside the closure. The configs are cached, so a closure
                     // that captures nothing new makes this `ForEach` identical
                     // to the last one and SwiftUI never asks it for the tiles
@@ -61,7 +54,7 @@ struct ContentView: View {
                         ForEach(serverController.serviceSwitches) { config in
                             ServiceToggleView(
                                 config: config,
-                                isOn: enabledIDs.contains(config.id),
+                                isOn: enabledServices.contains(config.id),
                                 isActivated: serviceAccess[config.id],
                                 guidance: guidance
                             )
@@ -136,11 +129,9 @@ struct ContentView: View {
         divider.padding(.horizontal, Spacing.lg)
     }
 
-    static let masterSwitchLabel = "Let agents use this Mac"
-
     /// The app's icon and name, a dot and a word for how it is, and the
     /// switch that turns it on and off. The word is the menu-bar icon's state
-    /// said out loud; the Status section below says why.
+    /// said out loud; the rows under the header say why.
     private func header(isServerEnabled: Bool, overall: OverallStatus) -> some View {
         let state = ServerStateBadge(isServerEnabled: isServerEnabled, level: overall.level)
         return HStack(spacing: Spacing.md + Spacing.xs) {
@@ -148,22 +139,12 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: Spacing.hairline) {
                 Text("iMCP")
                     .font(DesignTokens.Typography.menuHeaderTitle)
-                HStack(spacing: Spacing.sm) {
-                    Circle()
-                        .fill(state.color)
-                        .frame(width: DesignTokens.Size.statusDot, height: DesignTokens.Size.statusDot)
-                    Text(state.word)
-                        .font(DesignTokens.Typography.detail)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.opacity)
-                }
+                ServerStateLabel(state: state)
+                    .font(DesignTokens.Typography.detail)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            Toggle(Self.masterSwitchLabel, isOn: $serverController.isServerEnabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .help(Self.masterSwitchLabel)
+            MasterSwitch(serverController: serverController)
         }
         .padding(.top, Spacing.xs)
         .padding(.bottom, Spacing.xxs)
@@ -183,31 +164,23 @@ struct ContentView: View {
 
     /// A status line: an icon whose outline and colour say the level, a
     /// title, and up to two lines of detail. The icon is decoration to
-    /// VoiceOver, which reads the words and `hint`.
-    private func statusRow(
-        level: StatusSummary.Level,
-        title: String,
-        detail: String?,
-        hint: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        MenuButton(isMenuPresented: $isMenuPresented, action: action) {
+    /// VoiceOver, which reads the words and where the row leads.
+    private func statusRow(_ row: AppStatus.Row) -> some View {
+        MenuButton(isMenuPresented: $isMenuPresented, action: { open(row.destination) }) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
-                Image(systemName: level.symbolName)
+                Image(systemName: row.summary.level.symbolName)
                     .font(DesignTokens.Typography.detail)
-                    .foregroundStyle(level.color)
+                    .foregroundStyle(row.summary.level.color)
                     .frame(width: DesignTokens.Size.statusIcon)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Spacing.hairline) {
-                    Text(title)
+                    Text(row.summary.title)
                         .foregroundStyle(.primary)
-                    if let detail {
-                        Text(detail)
-                            .font(DesignTokens.Typography.detail)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(row.summary.detail)
+                        .font(DesignTokens.Typography.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -215,7 +188,7 @@ struct ContentView: View {
             .padding(.horizontal, Spacing.md)
             .contentShape(Rectangle())
         }
-        .accessibilityHint(hint)
+        .accessibilityHint(row.destination.hint)
     }
 }
 

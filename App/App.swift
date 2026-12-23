@@ -51,6 +51,7 @@ struct App: SwiftUI.App {
                 appStatus: environment.appStatus,
                 iCloud: environment.iCloud,
                 pairedClients: environment.pairedClients,
+                toolChoices: environment.toolChoices,
                 locationData: environment.locationData,
                 showConnectClient: environment.connectClient.show,
                 showLocationWindow: environment.locationWindow.show,
@@ -90,8 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isMenuBarExtraInserted = AppDelegate.menuBarExtraPreference()
 
     static func menuBarExtraPreference() -> Bool {
-        UserDefaults.standard.object(forKey: PreferenceKey.showMenuBarExtra) as? Bool
-            ?? PreferenceKey.showMenuBarExtraDefault
+        UserDefaults.standard.bool(
+            forKey: PreferenceKey.showMenuBarExtra,
+            default: PreferenceKey.showMenuBarExtraDefault
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

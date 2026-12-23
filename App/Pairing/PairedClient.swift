@@ -12,7 +12,9 @@ struct PairedClient: Codable, Identifiable, Equatable {
         let revision: UUID
         let access: ClientAccess
     }
-    var policy: Policy?
+    /// Nil only on a record saved before policies existed, which keeps every
+    /// tool. A `let`, so leaving it out does not compile.
+    let policy: Policy?
     var access: ClientAccess { policy?.access ?? .all }
 
     var id: String { fingerprint }

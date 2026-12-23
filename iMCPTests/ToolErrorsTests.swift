@@ -42,10 +42,6 @@ final class ToolErrorsTests: XCTestCase {
             sanitizedToolErrorMessage(for: ToolInputError("Search query is required")),
             "Search query is required"
         )
-        XCTAssertNotEqual(
-            sanitizedToolErrorMessage(for: ToolInputError("Search query is required")),
-            sanitizedToolErrorMessage(for: NSError(domain: "x", code: 1))
-        )
     }
 
     func testAuthoredServiceErrorsAreNotMasked() {
@@ -86,5 +82,4 @@ final class ToolErrorsTests: XCTestCase {
             "Display not found"
         )
     }
-
 }

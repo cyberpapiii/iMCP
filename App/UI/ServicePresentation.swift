@@ -27,7 +27,3 @@ extension ServiceKind {
         }
     }
 }
-
-extension ServiceSwitch {
-    var presentation: ServicePresentation { entry.kind.presentation }
-}

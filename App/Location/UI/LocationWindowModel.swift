@@ -3,7 +3,7 @@ import Foundation
 import MapKit
 
 /// How much of the history the window shows, ending on the selected day.
-/// The raw value is the number of days.
+/// The raw value is stored in the app's preferences.
 enum LocationPeriod: Int, CaseIterable, Identifiable {
     case day = 1
     case week = 7
@@ -12,7 +12,7 @@ enum LocationPeriod: Int, CaseIterable, Identifiable {
     case all = 90
 
     var id: Int { rawValue }
-    var days: Int { rawValue }
+    var days: Int { self == .all ? LocationPolicy.retentionDays : rawValue }
 
     var name: String {
         switch self {
@@ -44,14 +44,7 @@ final class LocationWindowModel: ObservableObject {
     /// when it differs, so a reload that found nothing new leaves the map alone.
     struct MapScene: Equatable {
         var range: Range<Date>
-        var colourRuns: [LocationTimelineItems.ColourRun]
-        /// The same journeys as whole paths, for the heat map: drawn in one
-        /// colour, so where they overlap they build up.
-        var heatPaths: [LocationTimelineItems.Segment]
-        /// Steps taken by air, each an arc, drawn apart from the journeys.
-        var flights: [LocationTimelineItems.Segment]
-        /// Where time was spent, for the heat map's density layer.
-        var heatPoints: [LocationTimelineItems.HeatPoint]
+        var track: LocationTimelineItems.DrawnTrack
         var gapSpans: [LocationTimelineItems.GapSpan]
         /// The owner's places; labels are not drawn.
         var places: [NamedPlace]
@@ -63,7 +56,7 @@ final class LocationWindowModel: ObservableObject {
         /// of the flat map, so the camera can open on all of it.
         var bounds: MKMapRect? {
             let points =
-                heatPaths.flatMap(\.points) + flights.flatMap(\.points)
+                track.heatPaths.flatMap(\.points) + track.flights.flatMap(\.points)
                 + stops.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
             guard let first = points.first else { return nil }
             return points.dropFirst().reduce(MKMapRect(origin: MKMapPoint(first), size: MKMapSize())) {
@@ -121,7 +114,7 @@ final class LocationWindowModel: ObservableObject {
     @Published private(set) var places: [NamedPlace] = []
     /// What was looked up about each unnamed stop, keyed by item id. A stop
     /// that is not in here yet is still being looked up.
-    @Published private(set) var lookups: [String: LocationTimelineItems.StopLookup] = [:]
+    @Published private(set) var lookups: [String: SpotLookup] = [:]
     /// Why the last save or delete in a sheet did not happen, in words for
     /// that sheet.
     @Published private(set) var placeError: String?
@@ -132,19 +125,22 @@ final class LocationWindowModel: ObservableObject {
     /// is not in here yet is still being looked up.
     @Published private(set) var placeAddresses: [String: LocationTimelineItems.PlaceAddress] = [:]
 
+    /// How many venues a stop's row and its naming sheet offer.
+    private static let venueLimit = 5
+
     private let store: LocationHistoryStore
     private let venueLookup: VenueLookup
     private let addressLoader: ReverseGeocoder.Loader
     private let router: RouteMatching.Router
-    /// Spaces this window's Maps lookups with its route requests. Nil asks
-    /// at once, for tests.
+    /// Spaces the lookups for the stops on show with the route requests. Nil
+    /// asks at once, for tests.
     private let pacer: MapsPacer?
     private let savePeriod: (LocationPeriod) -> Void
     /// Maps' answers for the steps seen so far, by leg key.
     private var routes: [String: RouteMatching.Answer] = [:]
     /// The shown track before it is shaped, kept to reshape it as routes
     /// arrive.
-    private var shownTrack: (segments: [LocationTimelineItems.Segment], samples: [LocationSample])?
+    private var shownTrack: (segments: [TrackSegment], samples: [LocationSample])?
     private var addressCache: [String: String] = [:]
     private let session: @MainActor () -> ICloudSession
     private let samplerStatus: @Sendable () async -> LocationSamplerStatus
@@ -163,7 +159,7 @@ final class LocationWindowModel: ObservableObject {
         LocationWindowModel(
             store: LocationEnvironment.history,
             venueLookup: LocationEnvironment.venues,
-            router: LocationEnvironment.router.router,
+            router: LocationEnvironment.router.route,
             pacer: LocationEnvironment.mapsPacer,
             period: LocationPeriod(rawValue: UserDefaults.standard.integer(forKey: PreferenceKey.locationPeriod))
                 ?? .day,
@@ -364,14 +360,15 @@ final class LocationWindowModel: ObservableObject {
                 visits: timeline.visits,
                 anchors: anchors
             )
-            let shaped = RouteMatching.shape(segments, routes: routes)
             let gapSpans = LocationTimelineItems.gapSpans(samples: deviceSamples, gaps: timeline.gaps)
             let scene = MapScene(
                 range: timeline.range,
-                colourRuns: LocationTimelineItems.colourRuns(segments: shaped.ground),
-                heatPaths: shaped.ground,
-                flights: shaped.flights + Self.flights(across: gapSpans),
-                heatPoints: LocationTimelineItems.heatPoints(samples: deviceSamples, paths: shaped.ground),
+                track: LocationTimelineItems.DrawnTrack(
+                    segments: segments,
+                    samples: deviceSamples,
+                    gapSpans: gapSpans,
+                    routes: routes
+                ),
                 gapSpans: gapSpans,
                 places: places.filter(\.isNotable),
                 stops: pins,
@@ -448,21 +445,14 @@ final class LocationWindowModel: ObservableObject {
         redrawTrack()
     }
 
-    /// The holes in the record that were flown, as arcs: a phone in flight
-    /// mode records nothing between the airports.
-    private static func flights(across gaps: [LocationTimelineItems.GapSpan]) -> [LocationTimelineItems.Segment] {
-        gaps.filter(\.isFlight).map {
-            LocationTimelineItems.Segment(points: RouteMatching.greatCircle(from: $0.from, to: $0.to))
-        }
-    }
-
     private func redrawTrack() {
-        guard let track = shownTrack, var scene else { return }
-        let shaped = RouteMatching.shape(track.segments, routes: routes)
-        scene.colourRuns = LocationTimelineItems.colourRuns(segments: shaped.ground)
-        scene.heatPaths = shaped.ground
-        scene.flights = shaped.flights + Self.flights(across: scene.gapSpans)
-        scene.heatPoints = LocationTimelineItems.heatPoints(samples: track.samples, paths: shaped.ground)
+        guard let shown = shownTrack, var scene else { return }
+        scene.track = LocationTimelineItems.DrawnTrack(
+            segments: shown.segments,
+            samples: shown.samples,
+            gapSpans: scene.gapSpans,
+            routes: routes
+        )
         if scene != self.scene { self.scene = scene }
     }
 
@@ -475,12 +465,7 @@ final class LocationWindowModel: ObservableObject {
 
     private func currentHealth(now: Date) async -> Health {
         let session = session()
-        let icloud = ICloudStatus.summary(
-            state: session.state,
-            lastRenewedAt: session.lastRenewedAt,
-            pauseReason: session.pauseReason,
-            now: now
-        )
+        let icloud = ICloudStatus.report(of: session, now: now).summary
         let health = LocationHealth(session: session, sampler: await samplerStatus(), latestFixAt: latest?.at, now: now)
         var level = icloud.level
         if health.recordingNeedsAttention, level == .ok { level = .attention }
@@ -511,12 +496,7 @@ final class LocationWindowModel: ObservableObject {
         }
         guard !order.isEmpty else { return }
         func show(_ spot: SpotLookup, at key: String) {
-            let lookup = LocationTimelineItems.StopLookup(
-                address: spot.address,
-                venues: spot.venues,
-                suggestion: LocationTimelineItems.suggestion(from: spot.venues)
-            )
-            for stop in stopsAt[key] ?? [] where lookups[stop.id] != lookup { lookups[stop.id] = lookup }
+            for stop in stopsAt[key] ?? [] where lookups[stop.id] != spot { lookups[stop.id] = spot }
         }
         let saved = (try? await store.spots(for: order)) ?? [:]
         guard !Task.isCancelled else { return }
@@ -524,24 +504,17 @@ final class LocationWindowModel: ObservableObject {
 
         for key in order where saved[key] == nil {
             guard !Task.isCancelled, let visit = stopsAt[key]?.first?.visit else { return }
-            var found = await venueLookup.cached(latitude: visit.latitude, longitude: visit.longitude, limit: 5)
-            if found == nil {
-                if let pacer, !(await pacer.turn()) { return }
-                found = await venueLookup.lookUp(latitude: visit.latitude, longitude: visit.longitude, limit: 5)
-            }
-            guard let venues = found else {
-                // Maps refused or did not answer: this spot is asked again
-                // on a later load, and the queue waits before the next.
-                await pacer?.refused()
-                continue
-            }
-            guard !Task.isCancelled else { return }
-            if cachedStreet(latitude: visit.latitude, longitude: visit.longitude) == nil, let pacer,
-                !(await pacer.turn())
-            {
-                return
-            }
-            let address = await street(latitude: visit.latitude, longitude: visit.longitude)
+            // Maps refused or did not answer: this spot is asked again on a
+            // later load.
+            guard
+                let venues = await venueLookup.lookUp(
+                    latitude: visit.latitude,
+                    longitude: visit.longitude,
+                    limit: Self.venueLimit,
+                    pacer: pacer
+                )
+            else { continue }
+            let address = await street(latitude: visit.latitude, longitude: visit.longitude, pacer: pacer)
             guard !Task.isCancelled else { return }
             let spot = SpotLookup(venues: venues, address: address)
             // No street may be Maps refusing, not the spot having none; that
@@ -570,9 +543,10 @@ final class LocationWindowModel: ObservableObject {
 
     /// The street at a spot, asked for once per spot for as long as the app
     /// runs. A spot with no answer is asked again next time.
-    private func street(latitude: Double, longitude: Double) async -> String? {
+    private func street(latitude: Double, longitude: Double, pacer: MapsPacer? = nil) async -> String? {
         let key = ReverseGeocoder.buildingKey(latitude: latitude, longitude: longitude)
         if let cached = addressCache[key] { return cached }
+        if let pacer, !(await pacer.turn()) { return nil }
         let street = await addressLoader(latitude, longitude)
         guard !Task.isCancelled else { return nil }
         addressCache[key] = street
@@ -588,7 +562,7 @@ final class LocationWindowModel: ObservableObject {
     /// Looked up on demand when the sidebar has not fetched them yet.
     func candidates(for visit: Visit) async -> [NearbyVenue] {
         if let known = lookups[visit.id]?.venues { return known }
-        return await venueLookup.venues(latitude: visit.latitude, longitude: visit.longitude, limit: 5)
+        return await venueLookup.venues(latitude: visit.latitude, longitude: visit.longitude, limit: Self.venueLimit)
     }
 
     /// Accepts a guessed venue as the name of the stay's spot. Centred on the
@@ -619,29 +593,19 @@ final class LocationWindowModel: ObservableObject {
         radiusMeters: Double,
         kind: String = NamedPlaceKind.notable
     ) async {
-        placeError = nil
-        let isNew = LocationTimelineItems.addsPlace(name: name, kind: kind, renaming: nil, existing: places)
-        let saved: NamedPlace
-        do {
-            saved = try await createPlace(
+        await save(
+            name: name,
+            marksSaved: LocationTimelineItems.addsPlace(name: name, kind: kind, renaming: nil, existing: places),
+            isOpen: { sheet == .adding }
+        ) {
+            try await createPlace(
                 name: name,
                 latitude: latitude,
                 longitude: longitude,
                 radiusMeters: radiusMeters,
                 kind: kind
             )
-        } catch {
-            placeError = LocationTimelineItems.saveFailureText(name: name, reason: Self.reason(for: error))
-            return
         }
-        if sheet == .adding {
-            if isNew {
-                savedPlace = saved.name
-            } else {
-                sheet = nil
-            }
-        }
-        await reload()
     }
 
     /// Changes a place from the places list: its name, its centre (a new
@@ -654,10 +618,8 @@ final class LocationWindowModel: ObservableObject {
         longitude: Double,
         radiusMeters: Double
     ) async {
-        placeError = nil
-        let saved: NamedPlace
-        do {
-            saved = try await store.updatePlace(
+        await save(name: name, marksSaved: true, isOpen: { true }) {
+            let saved = try await store.updatePlace(
                 id: place.id,
                 name: name,
                 latitude: latitude,
@@ -665,13 +627,9 @@ final class LocationWindowModel: ObservableObject {
                 radiusMeters: radiusMeters,
                 kind: place.kind
             )
-        } catch {
-            placeError = LocationTimelineItems.saveFailureText(name: name, reason: Self.reason(for: error))
-            return
+            placeAddresses.removeValue(forKey: place.id)
+            return saved
         }
-        placeAddresses.removeValue(forKey: place.id)
-        savedPlace = saved.name
-        await reload()
     }
 
     func deletePlace(_ place: NamedPlace) async {
@@ -693,32 +651,48 @@ final class LocationWindowModel: ObservableObject {
         radiusMeters: Double,
         kind: String = NamedPlaceKind.notable
     ) async {
+        await save(
+            name: name,
+            marksSaved: LocationTimelineItems.addsPlace(
+                name: name,
+                kind: kind,
+                renaming: visit.place,
+                existing: places
+            ),
+            isOpen: { if case .naming = sheet { true } else { false } }
+        ) {
+            if let place = visit.place {
+                return try await store.updatePlace(id: place.id, name: name, radiusMeters: radiusMeters, kind: kind)
+            }
+            return try await createPlace(
+                name: name,
+                latitude: visit.latitude,
+                longitude: visit.longitude,
+                radiusMeters: radiusMeters,
+                kind: kind
+            )
+        }
+    }
+
+    /// Runs a sheet's save. With `marksSaved` the sheet, if it is still open,
+    /// marks the save and then closes itself; otherwise it closes at once. A
+    /// failure leaves it open with the reason.
+    private func save(
+        name: String,
+        marksSaved: Bool,
+        isOpen: () -> Bool,
+        _ write: () async throws -> NamedPlace
+    ) async {
         placeError = nil
-        let isNew = LocationTimelineItems.addsPlace(name: name, kind: kind, renaming: visit.place, existing: places)
         let saved: NamedPlace
         do {
-            if let place = visit.place {
-                saved = try await store.updatePlace(
-                    id: place.id,
-                    name: name,
-                    radiusMeters: radiusMeters,
-                    kind: kind
-                )
-            } else {
-                saved = try await createPlace(
-                    name: name,
-                    latitude: visit.latitude,
-                    longitude: visit.longitude,
-                    radiusMeters: radiusMeters,
-                    kind: kind
-                )
-            }
+            saved = try await write()
         } catch {
             placeError = LocationTimelineItems.saveFailureText(name: name, reason: Self.reason(for: error))
             return
         }
-        if case .naming = sheet {
-            if isNew {
+        if isOpen() {
+            if marksSaved {
                 savedPlace = saved.name
             } else {
                 sheet = nil

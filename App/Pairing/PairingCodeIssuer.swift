@@ -5,7 +5,7 @@ import Foundation
 /// app invalidates whatever was outstanding.
 ///
 /// At most one code is active. A code expires after five minutes and is
-/// discarded by the first successful validation, so a replayed auth response
+/// discarded by the first client to redeem it, so a replayed auth response
 /// carrying the same code will not pair a second client. Three wrong
 /// submissions discard the code.
 @MainActor
@@ -30,22 +30,18 @@ final class PairingCodeIssuer {
 
     private var activeCode: ActiveCode?
 
-    /// One for each code that stops being usable before its expiry.
     let events = PassthroughSubject<Event, Never>()
 
     nonisolated init() {}
 
-    func issue(access: ClientAccess = .all, at date: Date = Date()) -> (code: String, expiresAt: Date) {
+    func issue(access: ClientAccess, at date: Date = Date()) -> (code: String, expiresAt: Date) {
         let code = Self.generateCode()
         let expiresAt = date.addingTimeInterval(Self.codeLifetime)
         activeCode = ActiveCode(code: code, expiresAt: expiresAt, access: access)
         return (code, expiresAt)
     }
 
-    func validate(_ submittedCode: String, at date: Date = Date()) -> Bool {
-        redeem(submittedCode, at: date) != nil
-    }
-
+    /// The access the code was issued with, or nil when it is not the active code.
     func redeem(_ submittedCode: String, at date: Date = Date()) -> ClientAccess? {
         guard var current = activeCode, date <= current.expiresAt else { return nil }
         guard PairingCode.normalize(submittedCode) == current.code else {

@@ -23,7 +23,7 @@ A later enablement makes the tool available inline. Expose task metadata only
 on task-capable connections. Keep task state per connection. Do not restart
 clients to change that negotiation.
 
-Run `Scripts/test.sh --isolated --only iMCPTests/AgentWorkloadTests`.
+Run `TEST_RUNNER_IMCP_BENCHMARK=1 Scripts/test.sh --isolated --only iMCPTests/AgentWorkloadTests`.
 Compare the same synthetic utility with Shortcuts off, listed for inline calls,
 and listed with tasks negotiated. Routing the benchmark through the Shortcuts service instead
 measures its four-call safety limit and can produce busy replies. The benchmark

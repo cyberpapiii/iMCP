@@ -1,4 +1,3 @@
-import MapKit
 import XCTest
 
 @testable import iMCP
@@ -32,17 +31,20 @@ final class MessagesParticipantFilterTests: XCTestCase {
 final class MessagesFetchArgumentTests: XCTestCase {
     func testEitherDateBoundMayBeGivenAlone() {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        XCTAssertNil(MessageService.dateRange(start: nil, end: nil))
-        XCTAssertEqual(MessageService.dateRange(start: date, end: nil)?.lowerBound, date)
-        XCTAssertEqual(MessageService.dateRange(start: nil, end: date)?.upperBound, date)
+        XCTAssertEqual(MessageService.dateRange(start: date, end: nil).lowerBound, date)
+        XCTAssertEqual(MessageService.dateRange(start: nil, end: date).upperBound, date)
     }
 
     func testOpenEndsStayWithinWhatTheDatabaseCanHold() {
-        let range = MessageService.representable(Date.distantPast ..< Date.distantFuture)
-        // chat.db dates are Int64 nanoseconds; madrid throws on anything wider.
-        XCTAssertNotNil(Int64(exactly: range.lowerBound.timeIntervalSinceReferenceDate * 1_000_000_000))
-        XCTAssertNotNil(Int64(exactly: range.upperBound.timeIntervalSinceReferenceDate * 1_000_000_000))
-        XCTAssertLessThan(range.lowerBound, range.upperBound)
+        for range in [
+            MessageService.dateRange(start: nil, end: nil),
+            MessageService.dateRange(start: .distantPast, end: .distantFuture),
+        ] {
+            // chat.db dates are Int64 nanoseconds; madrid throws on anything wider.
+            XCTAssertNotNil(Int64(exactly: range.lowerBound.timeIntervalSinceReferenceDate * 1_000_000_000))
+            XCTAssertNotNil(Int64(exactly: range.upperBound.timeIntervalSinceReferenceDate * 1_000_000_000))
+            XCTAssertLessThan(range.lowerBound, range.upperBound)
+        }
     }
 
     func testAttachmentPlaceholdersAreNotMessageText() {
@@ -97,7 +99,7 @@ final class MessagesNewestMatchesTests: XCTestCase {
 
     func testSearchReachesMessagesBeyondTheFirstPage() {
         let found = MessageService.newestMatches(
-            in: nil,
+            in: MessageService.dateRange(start: nil, end: nil),
             limit: 30,
             pageSize: 100,
             id: \.id,
@@ -110,7 +112,7 @@ final class MessagesNewestMatchesTests: XCTestCase {
 
     func testEmptyTextDoesNotShortenResultsAndNothingRepeats() {
         let found = MessageService.newestMatches(
-            in: nil,
+            in: MessageService.dateRange(start: nil, end: nil),
             limit: 250,
             pageSize: 100,
             id: \.id,
@@ -126,7 +128,7 @@ final class MessagesNewestMatchesTests: XCTestCase {
     func testScanningStopsAtTheBudget() {
         var fetched = 0
         let found = MessageService.newestMatches(
-            in: nil,
+            in: MessageService.dateRange(start: nil, end: nil),
             limit: 30,
             pageSize: 100,
             maxScanned: 500,
@@ -148,7 +150,7 @@ extension MessagesNewestMatchesTests {
     func testStopsAtRepeatedSecond() {
         var reads = 0
         let matches = MessageService.newestMatches(
-            in: nil,
+            in: MessageService.dateRange(start: nil, end: nil),
             limit: 1,
             pageSize: 1,
             id: \.id,

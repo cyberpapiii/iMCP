@@ -167,7 +167,7 @@ if [[ -x "${LSREGISTER}" ]]; then
     [[ -z "${extra_app}" || "${extra_app}" == "${INSTALL_APP}" ]] && continue
     "${LSREGISTER}" -u "${extra_app}" >/dev/null 2>&1 || true
   done < <(
-    /usr/bin/mdfind "kMDItemCFBundleIdentifier == \"${BUNDLE_ID}\"" 2>/dev/null || true
+    /usr/bin/mdfind "kMDItemCFBundleIdentifier == \"$(imcp_bundle_id "${INSTALL_APP}")\"" 2>/dev/null || true
     find "${HOME}/Library/Developer/Xcode/DerivedData" \
       -path '*/Build/Products/*/iMCP.app' -type d -prune -print 2>/dev/null || true
   )
@@ -213,6 +213,6 @@ case "${COMMAND}" in
     ;;
   telemetry)
     relaunch_app
-    /usr/bin/log stream --info --style compact --predicate "$(imcp_log_predicate) AND subsystem == \"${BUNDLE_ID}\""
+    /usr/bin/log stream --info --style compact --predicate "$(imcp_log_predicate) AND subsystem == \"$(imcp_bundle_id "${INSTALL_APP}")\""
     ;;
 esac

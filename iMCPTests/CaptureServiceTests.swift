@@ -6,18 +6,16 @@ final class CameraPhotoCaptureGateTests: XCTestCase {
     /// must be rejected outright rather than queued behind the camera.
     func testSecondConcurrentCaptureIsRejected() async throws {
         let gate = CameraPhotoCaptureGate()
-        let firstStarted = expectation(description: "first capture started")
-        let releaseFirst = expectation(description: "release first capture")
+        let camera = AsyncGate()
 
         let firstTask = Task {
             try await gate.perform {
-                firstStarted.fulfill()
-                await fulfillment(of: [releaseFirst], timeout: 1)
+                await camera.wait()
                 return true
             }
         }
 
-        await fulfillment(of: [firstStarted], timeout: 1)
+        await camera.waitUntilWaiting()
 
         do {
             _ = try await gate.perform {
@@ -29,7 +27,7 @@ final class CameraPhotoCaptureGateTests: XCTestCase {
             XCTAssertEqual(sanitizedToolErrorMessage(for: error), "Camera capture already in progress")
         }
 
-        releaseFirst.fulfill()
+        await camera.open()
 
         let firstResult = try await firstTask.value
         XCTAssertTrue(firstResult)

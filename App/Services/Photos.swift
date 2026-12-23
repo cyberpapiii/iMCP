@@ -22,14 +22,20 @@ private let imageLoadDeadline: Duration = .seconds(30)
 
 private enum PhotoMediaFilter: String, CaseIterable { case image, video, any }
 
-/// Cache key for reverse-geocoded place names, rounding coordinates to two
-/// decimal places (~1 km) so nearby assets share one lookup.
-func roundedPhotoCoordinate(_ value: Double) -> Double {
-    (value * 100).rounded() / 100
-}
+/// The grid cell a photo's location is reported as: coordinates rounded to two
+/// decimal places (~1 km).
+struct PhotoGridCell {
+    let latitude: Double
+    let longitude: Double
 
-func photoPlaceCacheKey(latitude: Double, longitude: Double) -> String {
-    return String(format: "%.2f,%.2f", latitude, longitude)
+    init(_ coordinate: CLLocationCoordinate2D) {
+        latitude = (coordinate.latitude * 100).rounded() / 100
+        longitude = (coordinate.longitude * 100).rounded() / 100
+    }
+
+    /// Cache key for reverse-geocoded place names, so nearby assets share one
+    /// lookup.
+    var key: String { "\(latitude),\(longitude)" }
 }
 
 /// The window's start is inclusive and its end exclusive, as in every date
@@ -225,14 +231,10 @@ final class PhotoService: Service {
             var results: [Value] = []
             for asset in assets {
                 var metadata = Self.metadata(for: asset)
-                if let location = asset.location {
-                    let key = photoPlaceCacheKey(
-                        latitude: location.coordinate.latitude,
-                        longitude: location.coordinate.longitude
-                    )
-                    if let placeName = placeNames[key] {
-                        metadata["placeName"] = .string(placeName)
-                    }
+                if let location = asset.location,
+                    let placeName = placeNames[PhotoGridCell(location.coordinate).key]
+                {
+                    metadata["placeName"] = .string(placeName)
                 }
                 results.append(.object(metadata))
             }
@@ -335,7 +337,7 @@ final class PhotoService: Service {
             }
             requestID.withLock { $0 = id }
         }
-        return ToolResult.binary(mimeType: ImageFormat.jpeg.mimeType, data: jpegData)
+        return ToolResult.image(.jpeg, jpegData)
     }
 
     private static let placeNameCache = PlaceNameCache()
@@ -371,39 +373,28 @@ final class PhotoService: Service {
     /// (likely rate limiting) stops further lookups without failing the search.
     private static func lookupPlaceNames(for assets: [PHAsset]) async -> [String: String] {
         var names: [String: String] = [:]
-        var pending: [(key: String, location: CLLocation)] = []
+        var pending: [PhotoGridCell] = []
         var seenKeys: Set<String> = []
 
         for asset in assets {
             guard let location = asset.location else { continue }
-            let key = photoPlaceCacheKey(
-                latitude: location.coordinate.latitude,
-                longitude: location.coordinate.longitude
-            )
-            guard seenKeys.insert(key).inserted else { continue }
-            if let cached = placeNameCache.value(for: key) {
-                names[key] = cached
+            let cell = PhotoGridCell(location.coordinate)
+            guard seenKeys.insert(cell.key).inserted else { continue }
+            if let cached = placeNameCache.value(for: cell.key) {
+                names[cell.key] = cached
             } else {
-                let rounded = CLLocation(
-                    latitude: roundedPhotoCoordinate(location.coordinate.latitude),
-                    longitude: roundedPhotoCoordinate(location.coordinate.longitude)
-                )
-                pending.append((key, rounded))
+                pending.append(cell)
             }
         }
 
         let geocoder = CLGeocoder()
-        for entry in pending.prefix(maxGeocodeLookupsPerSearch) {
+        for cell in pending.prefix(maxGeocodeLookupsPerSearch) {
             if Task.isCancelled { break }
             do {
-                guard
-                    let name = try await Self.reverseGeocodePlaceName(
-                        for: entry.location,
-                        using: geocoder
-                    )
+                guard let name = try await Self.reverseGeocodePlaceName(for: cell, using: geocoder)
                 else { continue }
-                names[entry.key] = name
-                placeNameCache.store(name, for: entry.key)
+                names[cell.key] = name
+                placeNameCache.store(name, for: cell.key)
             } catch let error as CLError
                 where error.code == .geocodeFoundNoResult
                 || error.code == .geocodeFoundPartialResult
@@ -424,13 +415,13 @@ final class PhotoService: Service {
     }
 
     private static func reverseGeocodePlaceName(
-        for location: CLLocation,
+        for cell: PhotoGridCell,
         using geocoder: CLGeocoder
     ) async throws -> String? {
         try await withDeadline(geocodeTimeout, throwing: GeocodeTimeoutError()) {
             try await ReverseGeocoder.placemark(
-                latitude: location.coordinate.latitude,
-                longitude: location.coordinate.longitude,
+                latitude: cell.latitude,
+                longitude: cell.longitude,
                 using: geocoder
             )
             .flatMap { PlacemarkAddress($0).text(.area) }
@@ -463,8 +454,9 @@ final class PhotoService: Service {
         }
 
         if let location = asset.location {
-            metadata["latitude"] = .double(roundedPhotoCoordinate(location.coordinate.latitude))
-            metadata["longitude"] = .double(roundedPhotoCoordinate(location.coordinate.longitude))
+            let cell = PhotoGridCell(location.coordinate)
+            metadata["latitude"] = .double(cell.latitude)
+            metadata["longitude"] = .double(cell.longitude)
         }
 
         return metadata

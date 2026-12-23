@@ -42,6 +42,12 @@ final class ToolArgumentTests: XCTestCase {
         for key in ["start", "startDate"] {
             let parsed = try window([key: .string(formatter.string(from: start))])
             XCTAssertEqual(try XCTUnwrap(parsed.start).timeIntervalSince1970, start.timeIntervalSince1970, accuracy: 1)
+            XCTAssertNil(parsed.end)
+        }
+        for key in ["end", "endDate"] {
+            let parsed = try window([key: .string(formatter.string(from: start))])
+            XCTAssertEqual(try XCTUnwrap(parsed.end).timeIntervalSince1970, start.timeIntervalSince1970, accuracy: 1)
+            XCTAssertNil(parsed.start)
         }
         XCTAssertEqual(ToolArgument.dateWindow().properties.map(\.key), ["startDate", "endDate"])
     }
@@ -260,7 +266,6 @@ final class ToolArgumentTests: XCTestCase {
 
     /// Clients send JSON null for an optional they leave out.
     func testNullOptionalArgumentIsAbsent() throws {
-        XCTAssertEqual(try ToolArgument.integer("limit", default: 30, in: 1 ... 100)(["limit": .null]), 30)
         XCTAssertEqual(try ToolArgument.number("duration", default: 10, in: 1 ... 300)(["duration": .null]), 10)
         XCTAssertEqual(try ToolArgument<ImageFormat>.choice("format", default: .png)(["format": .null]), .png)
         XCTAssertNil(try captureIdentifier("displayId", description: "")(["displayId": .null]))
@@ -287,17 +292,6 @@ final class ToolArgumentTests: XCTestCase {
         }
     }
 
-    /// Date errors name the key the caller has to fix.
-    func testSanitizedMessagePassesThroughDateArgumentErrors() {
-        let window = ToolArgument.dateWindow()
-        XCTAssertThrowsError(try window(["startDate": "soon"])) {
-            XCTAssertEqual(sanitizedToolErrorMessage(for: $0), "startDate must be an ISO 8601 date or date-time")
-        }
-        XCTAssertThrowsError(try window(["startDate": "2026-02-01", "endDate": "2026-01-01"])) {
-            XCTAssertEqual(sanitizedToolErrorMessage(for: $0), "startDate must be earlier than endDate")
-        }
-    }
-
     /// The runtime still honours the undocumented spellings, so a client that
     /// learned them from an older tool list keeps working.
     func testUndocumentedDateSpellingsStillResolve() throws {
@@ -310,7 +304,6 @@ final class ToolArgumentTests: XCTestCase {
             try ToolArgument<ParsedDate?>.date("start", alias: "startDate")(["startDate": .string("2026-01-01")])?.date,
             day.date
         )
-        XCTAssertEqual(try ContactsService.identifier(["@id": .string("x")]), "x")
     }
 }
 

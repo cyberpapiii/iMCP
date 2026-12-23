@@ -164,6 +164,14 @@ actor LocalStoragePeopleProvider {
         let size: Int
         let modifiedSeconds: Int
         let modifiedNanoseconds: Int
+
+        init(_ value: stat) {
+            device = UInt64(value.st_dev)
+            inode = UInt64(value.st_ino)
+            size = Int(value.st_size)
+            modifiedSeconds = Int(value.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int(value.st_mtimespec.tv_nsec)
+        }
     }
 
     private struct RawSnapshot {
@@ -203,7 +211,7 @@ actor LocalStoragePeopleProvider {
         return RawSnapshot(database: database.data, wal: wal?.0)
     }
 
-    private static func openAndRead(_ url: URL, maximumBytes: Int) throws -> (data: Data, identity: FileIdentity) {
+    private static func openReadOnly(_ url: URL) throws -> Int32 {
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else {
             switch errno {
@@ -212,6 +220,11 @@ actor LocalStoragePeopleProvider {
             default: throw LocalStoragePeopleError.malformedDatabase
             }
         }
+        return descriptor
+    }
+
+    private static func openAndRead(_ url: URL, maximumBytes: Int) throws -> (data: Data, identity: FileIdentity) {
+        let descriptor = try openReadOnly(url)
         defer { close(descriptor) }
         let before = try identity(descriptor)
         guard before.size <= maximumBytes else {
@@ -239,14 +252,7 @@ actor LocalStoragePeopleProvider {
     }
 
     private static func readCandidatePrefix(_ url: URL) throws -> (page: Data, modified: Date) {
-        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard descriptor >= 0 else {
-            switch errno {
-            case ENOENT: throw LocalStoragePeopleError.databaseNotFound
-            case EACCES, EPERM: throw LocalStoragePeopleError.databaseInaccessible
-            default: throw LocalStoragePeopleError.malformedDatabase
-            }
-        }
+        let descriptor = try openReadOnly(url)
         defer { close(descriptor) }
         let identity = try identity(descriptor)
         guard identity.size >= pageSize else { throw LocalStoragePeopleError.malformedDatabase }
@@ -263,25 +269,13 @@ actor LocalStoragePeopleProvider {
     private static func identity(_ descriptor: Int32) throws -> FileIdentity {
         var value = stat()
         guard fstat(descriptor, &value) == 0 else { throw LocalStoragePeopleError.malformedDatabase }
-        return FileIdentity(
-            device: UInt64(value.st_dev),
-            inode: UInt64(value.st_ino),
-            size: Int(value.st_size),
-            modifiedSeconds: Int(value.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int(value.st_mtimespec.tv_nsec)
-        )
+        return FileIdentity(value)
     }
 
     private static func pathIdentity(_ url: URL) -> FileIdentity? {
         var value = stat()
         guard lstat(url.path, &value) == 0, (value.st_mode & S_IFMT) == S_IFREG else { return nil }
-        return FileIdentity(
-            device: UInt64(value.st_dev),
-            inode: UInt64(value.st_ino),
-            size: Int(value.st_size),
-            modifiedSeconds: Int(value.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int(value.st_mtimespec.tv_nsec)
-        )
+        return FileIdentity(value)
     }
 
     // MARK: Page codec
@@ -483,7 +477,7 @@ actor LocalStoragePeopleProvider {
             defer {
                 if unreadable > 0 { log.notice("Skipped \(unreadable) local People rows with no readable position") }
             }
-            let people = try database.rows(
+            return try database.rows(
                 """
                 SELECT f.handlePrettyName, f.handleContactIdentifier, f.handleIdentifier,
                        f.handleServerIdentifier, sl.value
@@ -494,10 +488,6 @@ actor LocalStoragePeopleProvider {
                 let person = person(from: row)
                 if person == nil { unreadable += 1 }
                 return person
-            }
-            return people.sorted {
-                let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
-                return order == .orderedSame ? $0.serverIdentifier < $1.serverIdentifier : order == .orderedAscending
             }
         } catch is SQLiteQueryError {
             throw LocalStoragePeopleError.unsupportedSchema

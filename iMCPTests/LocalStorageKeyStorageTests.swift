@@ -37,31 +37,13 @@ final class LocalStorageKeyStorageTests: XCTestCase {
         XCTAssertEqual(unavailableIdentity, .unavailable)
     }
 
-    func testValidationFailurePreservesThePriorDatabaseKey() async {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        let oldKey = Data(repeating: 1, count: 32)
-        database.data = oldKey
-        let store = storage(database: database, identity: identity)
-
-        do {
-            try await store.replaceDatabaseKey(Data(repeating: 2, count: 32)) { _ in
-                throw LocalStoragePeopleError.incorrectKey
-            }
-            XCTFail("Expected validation to fail")
-        } catch {
-            XCTAssertEqual(error as? LocalStoragePeopleError, .incorrectKey)
-        }
-        XCTAssertEqual(database.data, oldKey)
-    }
-
     func testFailedAtomicReplacementPreservesThePriorDatabaseKey() async {
         let oldKey = Data(repeating: 1, count: 32)
         let database = InMemoryKeychainItem(oldKey, failSave: true)
         let store = storage(database: database, identity: InMemoryKeychainItem())
 
         do {
-            try await store.replaceDatabaseKey(Data(repeating: 2, count: 32)) { _ in }
+            try await store.replaceDatabaseKey(Data(repeating: 2, count: 32))
             XCTFail("Expected persistence to fail")
         } catch {
             XCTAssertEqual(
@@ -77,7 +59,7 @@ final class LocalStorageKeyStorageTests: XCTestCase {
         let store = storage(database: database, identity: InMemoryKeychainItem())
 
         do {
-            try await store.replaceDatabaseKey(Data(repeating: 2, count: 32)) { _ in }
+            try await store.replaceDatabaseKey(Data(repeating: 2, count: 32))
             XCTFail("Expected the unavailable Keychain to block replacement")
         } catch {
             XCTAssertEqual(error as? LocalStorageKeyStorageError, .databaseKeyUnavailable)
@@ -120,7 +102,7 @@ final class LocalStorageKeyStorageTests: XCTestCase {
         let arrived = await store.databaseKey(within: .seconds(2))
         XCTAssertEqual(arrived, .found(firstKey))
         gate.signal()
-        try await store.replaceDatabaseKey(replacementKey) { _ in }
+        try await store.replaceDatabaseKey(replacementKey)
         gate.signal()
         let refreshed = await store.databaseKey(within: .seconds(2))
         XCTAssertEqual(refreshed, .found(replacementKey))

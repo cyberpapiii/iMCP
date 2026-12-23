@@ -54,12 +54,6 @@ final class WriteVerbMergeTests: XCTestCase {
         XCTAssertFalse(reminder.isCompleted)
     }
 
-    func testReminderCompletedRejectsANonBoolean() {
-        let reminder = EKReminder(eventStore: store)
-        assertInputError(try applyReminder(["completed": .string("yes")], to: reminder))
-        XCTAssertFalse(reminder.isCompleted)
-    }
-
     func testReminderEmptyAlarmsClearsAndOmittedAlarmsKeep() throws {
         let reminder = EKReminder(eventStore: store)
         reminder.alarms = [EKAlarm(relativeOffset: -600)]
@@ -192,8 +186,26 @@ final class WriteVerbMergeTests: XCTestCase {
         assertInputError(try applyEvent(["title": .string("Standup")], to: event))
     }
 
-    func testANullSpanIsReadAsAbsent() throws {
-        XCTAssertEqual(try calendarEventSpan("")(["span": .null]), .thisEvent)
+    /// Creating checks its required fields while the arguments are parsed, so
+    /// a missing one is refused before the permission prompt.
+    func testCreateArgumentsNameTheMissingRequiredField() throws {
+        let start: Value = "2026-07-02T09:00:00Z"
+        for (arguments, message): ([String: Value], String) in [
+            (["start": start, "end": start], "Event title is required"),
+            (["title": .null, "start": start, "end": start], "Event title is required"),
+            (["title": "Standup", "end": start], "Event start and end are required"),
+            (["title": "Standup", "start": start], "Event start and end are required"),
+        ] {
+            XCTAssertThrowsError(try EventFields.create.validate(arguments)) { error in
+                XCTAssertEqual((error as? ToolInputError)?.message, message)
+            }
+        }
+        XCTAssertThrowsError(try ReminderFields.create.validate([:])) { error in
+            XCTAssertEqual((error as? ToolInputError)?.message, "Reminder title is required")
+        }
+        XCTAssertNoThrow(
+            try EventFields.create.validate(["title": "Standup", "startDate": start, "endDate": start])
+        )
     }
 
     // MARK: Strict arguments
@@ -243,6 +255,7 @@ final class WriteVerbMergeTests: XCTestCase {
         )
         XCTAssertEqual(reminder.title, "Buy milk")
         XCTAssertEqual(reminder.notes, "2%")
+        XCTAssertFalse(reminder.isCompleted)
     }
 
     func testEventUpdateChangesNothingWhenALaterArgumentIsInvalid() throws {
@@ -454,18 +467,13 @@ final class WriteVerbMergeTests: XCTestCase {
         XCTAssertEqual(event.endDate, try date("2026-07-02T11:00:00Z"))
     }
 
-    func testAPriorityNameIsMatchedWhateverItsCase() throws {
-        let reminder = milk()
-        try applyReminder(["priority": .string("Low")], to: reminder)
-        XCTAssertEqual(reminder.priority, Int(EKReminderPriority.low.rawValue))
-    }
-
     func testAnUnknownReminderPriorityIsRejected() throws {
         let reminder = milk()
         assertInputError(try applyReminder(["priority": .string("urgent")], to: reminder))
         XCTAssertEqual(reminder.priority, Int(EKReminderPriority.high.rawValue))
 
-        try applyReminder(["priority": .string("low")], to: reminder)
+        // A known name is matched whatever its case.
+        try applyReminder(["priority": .string("Low")], to: reminder)
         XCTAssertEqual(reminder.priority, Int(EKReminderPriority.low.rawValue))
     }
 
@@ -527,6 +535,7 @@ final class WriteVerbMergeTests: XCTestCase {
 
     func testEventsDeleteSpanRejectsUnknownValues() throws {
         XCTAssertEqual(try calendarEventSpan("")([:]), .thisEvent)
+        XCTAssertEqual(try calendarEventSpan("")(["span": .null]), .thisEvent)
         XCTAssertEqual(try calendarEventSpan("")(["span": .string("thisEvent")]), .thisEvent)
         XCTAssertEqual(try calendarEventSpan("")(["span": .string("futureEvents")]), .futureEvents)
         XCTAssertThrowsError(try calendarEventSpan("")(["span": .string("allEvents")]))

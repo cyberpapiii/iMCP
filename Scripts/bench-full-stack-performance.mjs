@@ -9,6 +9,8 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
+const dispatchTool = "utilities_beep";
+
 function parseArgs(argv) {
     const args = { app: null, appExecutable: null, binary: null, runs: 5, startupRuns: 3, loadCalls: 100, cpuLoadMs: 3000, concurrency: 4, timeoutMs: 20000 };
     for (let i = 0; i < argv.length; i += 1) {
@@ -205,7 +207,12 @@ async function preflight(args) {
     const session = new MCPSession(args.binary, args.timeoutMs);
     try {
         await session.start();
-        await session.request("tools/list", {});
+        const { message } = await session.request("tools/list", {});
+        // A tool that is off, renamed, or not granted to this client is refused
+        // before dispatch, which would pass for the invalid-sound failure.
+        if (!message.result?.tools?.some((tool) => tool.name === dispatchTool)) {
+            throw new Error(`${dispatchTool} is not listed for this client; turn it on and grant it in iMCP`);
+        }
     } catch (error) {
         if (/initialize timed out/.test(error.message)) {
             throw new Error(
@@ -271,6 +278,18 @@ async function sustainedRequests(sessions, durationMs, makeRequest) {
     }));
 }
 
+// Invalid enum value reaches application dispatch and fails before NSSound,
+// keeping repeated measurements silent and side-effect free.
+async function dispatchInvalidCall(session) {
+    const { message } = await session.request("tools/call", {
+        name: dispatchTool,
+        arguments: { sound: "__imcp_benchmark_invalid__" },
+    });
+    if (!message.error && message.result?.isError !== true) {
+        throw new Error(`${dispatchTool} accepted the invalid sound; dispatch was not measured`);
+    }
+}
+
 async function main() {
     const args = parseArgs(process.argv.slice(2));
     if (!existsSync(args.app) || !existsSync(args.binary)) throw new Error("app or binary missing");
@@ -308,25 +327,12 @@ async function main() {
 
         const dispatchWork = parallelRequests(sessions, totalCalls, async (session) => {
             const started = now();
-            // Invalid enum value reaches application dispatch and fails before
-            // NSSound, keeping repeated measurements silent and side-effect free.
-            const { message } = await session.request("tools/call", {
-                name: "utilities_beep",
-                arguments: { sound: "__imcp_benchmark_invalid__" },
-            });
-            if (!message.error && message.result?.isError !== true) {
-                throw new Error("utilities_beep accepted the invalid sound; dispatch was not measured");
-            }
+            await dispatchInvalidCall(session);
             return elapsedMs(started);
         });
         const dispatchMeasured = await sampleDuring(dispatchWork, sessions);
 
-        const cpuWork = sustainedRequests(sessions, args.cpuLoadMs, async (session) => {
-            await session.request("tools/call", {
-                name: "utilities_beep",
-                arguments: { sound: "__imcp_benchmark_invalid__" },
-            });
-        });
+        const cpuWork = sustainedRequests(sessions, args.cpuLoadMs, dispatchInvalidCall);
         const cpuMeasured = await sampleDuring(cpuWork, sessions);
 
         const listStart = now();

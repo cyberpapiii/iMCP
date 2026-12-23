@@ -193,7 +193,7 @@ struct SRPModulus {
         self.byteCount = modulus.bigEndianBytes.count
         self.n = modulus.limbs
 
-        // Newton's method on the ring of integers mod 2^64: five doublings take
+        // Newton's method on the ring of integers mod 2^64: six doublings take
         // a correct single-bit inverse out to all 64 bits.
         var inverse: UInt64 = 1
         for _ in 0 ..< 6 { inverse = inverse &* (2 &- low &* inverse) }

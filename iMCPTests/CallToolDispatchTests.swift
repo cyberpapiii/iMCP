@@ -7,70 +7,57 @@ final class CallToolDispatchTests: XCTestCase {
     /// same tool name make one of them permanently unreachable. Which one wins
     /// depends on registry order, so the failure would look intermittent.
     func testUniqueToolNamesAcrossRegistry() throws {
-        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.entries)
-        let names = definitions.map(\.localTool.name)
-        XCTAssertEqual(Set(names).count, names.count, "Duplicate tool names: \(names)")
+        XCTAssertNoThrow(try ToolCatalog(entries: ServiceRegistry.includingWeather))
     }
 
     private func catalog() throws -> ToolCatalog {
         try ToolCatalog(entries: ServiceRegistry.entries)
     }
 
-    private func utilitiesID() throws -> String {
-        try XCTUnwrap(catalog().definitions.first { $0.localTool.name == "utilities_beep" }).serviceID
-    }
-
     func testEnabledToolIsCallable() throws {
-        let callable = try catalog().callable(named: "utilities_beep", enabled: [try utilitiesID()])
-        XCTAssertEqual(callable.localTool.name, "utilities_beep")
-        let encoded = ToolCatalog.jsonText(from: Data("{\"ok\":true}".utf8))
-        XCTAssertEqual(encoded.text, "{\"ok\":true}")
-        XCTAssertFalse(encoded.isError)
+        let callable = try catalog().callable(named: "utilities_beep", enabled: [.utilities])
+        XCTAssertEqual(callable?.localTool.name, "utilities_beep")
     }
 
     func testOnlyEnabledServicesToolsAreListed() throws {
         let catalog = try catalog()
-        let utilities = try utilitiesID()
         XCTAssertEqual(catalog.tools(enabled: []), [])
-        let listed = catalog.tools(enabled: [utilities]).map(\.name)
+        let listed = catalog.tools(enabled: [.utilities]).map(\.name)
         XCTAssertTrue(listed.contains("utilities_beep"))
         XCTAssertEqual(
             Set(listed),
-            Set(catalog.definitions.filter { $0.serviceID == utilities }.map(\.localTool.name))
+            Set(catalog.definitions.filter { $0.kind == .utilities }.map(\.localTool.name))
         )
     }
 
-    func testUnknownNameAndDisabledServiceUseDifferentErrorTexts() throws {
+    func testAnUnknownNameIsToldApartFromADisabledService() throws {
         let catalog = try catalog()
-        let utilities = try utilitiesID()
-        XCTAssertThrowsError(try catalog.callable(named: "unknown_tool", enabled: [utilities])) { error in
-            XCTAssertEqual(sanitizedToolErrorMessage(for: error), "Tool not found: unknown_tool")
-        }
+        XCTAssertNil(try catalog.callable(named: "unknown_tool", enabled: [.utilities]))
         XCTAssertThrowsError(try catalog.callable(named: "utilities_beep", enabled: [])) { error in
             XCTAssertEqual(
                 sanitizedToolErrorMessage(for: error),
                 "Utilities is off. Turn it on in the iMCP menu bar."
             )
         }
-        XCTAssertEqual(catalog.definitions.first { $0.serviceID == utilities }?.serviceName, "Utilities")
     }
 
-    func testNonUTF8JSONIsError() {
+    func testOnlyJSONThatIsNotUTF8IsAnError() {
+        let valid = ToolCatalog.jsonText(from: Data("{\"ok\":true}".utf8))
+        XCTAssertEqual(valid.text, "{\"ok\":true}")
+        XCTAssertFalse(valid.isError)
+
         let encoded = ToolCatalog.jsonText(from: Data([0xFF, 0xFE, 0xFD]))
         XCTAssertTrue(encoded.isError)
         XCTAssertNotEqual(encoded.text, "{}")
     }
 
     func testResultsMapToTheirContentKinds() {
-        let png = ToolCatalog.callResult(for: .binary(mimeType: "image/png", data: Data([1])))
+        let png = ToolCatalog.callResult(for: .image(.png, Data([1])))
         XCTAssertEqual(png.content, [.image(Data([1]), mimeType: "image/png")])
         XCTAssertEqual(png.isError, false)
-        let audio = ToolCatalog.callResult(for: .binary(mimeType: "audio/wav", data: Data([1])))
+        let audio = ToolCatalog.callResult(for: .audio(mimeType: "audio/wav", Data([1])))
         XCTAssertEqual(audio.content, [.audio(Data([1]), mimeType: "audio/wav")])
-        let other = ToolCatalog.callResult(for: .binary(mimeType: "application/pdf", data: Data([1])))
-        XCTAssertEqual(other.content, [.text("Unsupported binary result")])
-        XCTAssertEqual(other.isError, true)
-        let failed = ToolCatalog.errorResult(for: CocoaError(.fileNoSuchFile), toolName: "x")
+        let failed = ToolCatalog.errorResult(for: CocoaError(.fileNoSuchFile))
         XCTAssertEqual(
             failed.content,
             [.text("Tool execution failed. See iMCP logs for details.")]
@@ -84,7 +71,7 @@ final class CallToolDispatchTests: XCTestCase {
 /// classes of regression out of the tool surface.
 final class ToolSchemaHygieneTests: XCTestCase {
     private func inputSchemas() throws -> [(name: String, properties: [String: Value])] {
-        try ToolCatalog.definitions(from: ServiceRegistry.entries).map { definition in
+        try ToolCatalog(entries: ServiceRegistry.entries).definitions.map { definition in
             let properties = definition.mcpTool.inputSchema.objectValue?["properties"]?.objectValue ?? [:]
             return (definition.localTool.name, properties)
         }
@@ -128,7 +115,6 @@ final class ToolSchemaHygieneTests: XCTestCase {
             XCTAssertNotNil(limit["maximum"], "\(name).limit has no maximum")
         }
     }
-
 }
 
 /// Clients decide what to run without asking from these hints, so each one
@@ -206,7 +192,7 @@ final class ToolAnnotationTests: XCTestCase {
         """
 
     func testEveryToolAnnotationMatchesTheTable() throws {
-        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.includingWeather)
+        let definitions = try ToolCatalog(entries: ServiceRegistry.includingWeather).definitions
 
         var expected: [String: (effect: String, reach: String)] = [:]
         for line in Self.table.split(separator: "\n") {

@@ -226,9 +226,7 @@ actor MCPService: Service {
                         loopbackInspection: loopbackInspection
                     )
                     log.error("\(notice)")
-                    // Cancel the browser like the success/failure
-                    // paths do; otherwise each retry cycle leaks a
-                    // running NWBrowser.
+                    // An uncancelled NWBrowser keeps running, one more for each retry.
                     browser.cancel()
                     continuation.resume(throwing: MCPError.internalError(notice))
                 }

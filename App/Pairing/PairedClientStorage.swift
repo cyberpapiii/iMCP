@@ -131,12 +131,6 @@ struct PairedClientStorage: Sendable {
         }
     }
 
-    /// False when the store could not be read in time: the client is then
-    /// asked about, as an unpaired one is.
-    func contains(fingerprint: String, within deadline: Duration = KeychainItemQueue.promptDeadline) async -> Bool {
-        await all(within: deadline)?.contains { $0.fingerprint == fingerprint } ?? false
-    }
-
     /// True when the client was not paired before and is now saved.
     func add(_ client: PairedClient, within deadline: Duration = KeychainItemQueue.promptDeadline) async -> Bool {
         await write(within: deadline) { clients in
@@ -151,7 +145,12 @@ struct PairedClientStorage: Sendable {
                 current[index] == expected
             else { return nil }
             var next = current
-            next[index].policy = .init(revision: UUID(), access: access)
+            next[index] = PairedClient(
+                fingerprint: expected.fingerprint,
+                label: expected.label,
+                addedAt: expected.addedAt,
+                policy: .init(revision: UUID(), access: access)
+            )
             return next
         }
     }

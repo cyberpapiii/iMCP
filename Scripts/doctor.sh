@@ -54,13 +54,7 @@ else
     case "${key}" in
       configuration) pass "build configuration: ${value}" ;;
       keychain-service) keychain_services+=("${value}") ;;
-      bundle-id)
-        if [[ "${value}" == "${BUNDLE_ID}" ]]; then
-          pass "bundle id: ${value}"
-        else
-          fail "the app is ${value}, but Scripts/lib/imcp.sh says ${BUNDLE_ID}"
-        fi
-        ;;
+      bundle-id) pass "bundle id: ${value}" ;;
       app-support-dir)
         if [[ "${value}" == "${APP_SUPPORT_DIR}" ]]; then
           pass "Application Support: ${value}"

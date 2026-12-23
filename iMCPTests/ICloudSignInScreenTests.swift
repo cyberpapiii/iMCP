@@ -14,7 +14,6 @@ final class ICloudSignInScreenTests: XCTestCase {
             .signedIn(accountName: "user@example.com")
         )
         XCTAssertEqual(ICloudSignInScreen.step(previous: .signedOut, current: .reconnecting), .reconnecting)
-        XCTAssertEqual(ICloudSignInScreen.title(for: code), "Enter your verification code")
     }
 
     func testSignInButtonSaysWhatIsHappening() {

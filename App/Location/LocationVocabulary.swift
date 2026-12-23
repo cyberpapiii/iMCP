@@ -55,7 +55,9 @@ enum LocationSubjectKey {
     }
 }
 
+/// Stored in `samples.subject_kind`.
 enum LocationSubjectKind {
-    static let device = "device"
-    static let person = "person"
+    static func name(provider: String) -> String {
+        provider == LocationSampleProvider.people ? "person" : "device"
+    }
 }

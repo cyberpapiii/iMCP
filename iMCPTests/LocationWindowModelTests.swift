@@ -17,29 +17,16 @@ private func noonToday() -> Date {
 final class LocationWindowModelTests: XCTestCase {
     @MainActor
     func testReloadListsTodaysStaysAndNamingWritesThePlaceTheToolsRead() async throws {
-        let directory = temporaryDirectoryURL()
         let now = noonToday()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"), now: { now })
+        let store = temporaryHistoryStore(now: { now })
         var samples: [LocationSample] = []
         for minutesAgo in stride(from: 60, through: 5, by: -10) {
             samples.append(
-                LocationSample(
-                    deviceID: "phone",
-                    deviceName: "Rob's iPhone",
-                    personName: "Rob",
-                    isMe: true,
-                    latitude: 40.7464,
-                    longitude: -74.9445,
-                    accuracyMeters: 20,
-                    positionType: "Wifi",
-                    timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60)
-                )
+                locationSample(accuracyMeters: 20, timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60))
             )
         }
         _ = try await store.record(samples)
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
+        let model = LocationWindowModel.testing(
             store: store,
             venueLookup: VenueLookup { _, _, _ in
                 [
@@ -48,7 +35,6 @@ final class LocationWindowModelTests: XCTestCase {
                 ]
             },
             addressLoader: { _, _ in "112 Harbor St" },
-            session: { session },
             samplerStatus: { LocationSamplerStatus(isRunning: true, lastSuccessAt: now) },
             clock: TestClock(start: now).wallClock
         )
@@ -67,7 +53,7 @@ final class LocationWindowModelTests: XCTestCase {
         XCTAssertEqual(visits.count, 1)
         XCTAssertNil(visits.first?.place)
         XCTAssertEqual(visits.first?.ending, .ongoing)
-        XCTAssertEqual(model.latest?.deviceName, "Rob's iPhone")
+        XCTAssertEqual(model.latest?.deviceName, "Casey's iPhone")
         XCTAssertEqual(
             model.health?.line.components(separatedBy: " · ").suffix(2),
             ["Recording every 10 min", "Last seen 10m ago, within 20 m"]
@@ -111,39 +97,23 @@ final class LocationWindowModelTests: XCTestCase {
 extension LocationWindowModelTests {
     @MainActor
     func testAddingBySearchKeepsSearchResultInsteadOfNearbyRecordedFixes() async throws {
-        let directory = temporaryDirectoryURL()
         let now = noonToday()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"), now: { now })
+        let store = temporaryHistoryStore(now: { now })
         // Fixes 60 m north of the address the user will search for.
         let address = (latitude: 40.7340, longitude: -74.9869)
         let landed = (latitude: address.latitude + 0.00054, longitude: address.longitude)
         var samples: [LocationSample] = []
         for minutesAgo in [50, 40, 30] {
             samples.append(
-                LocationSample(
-                    deviceID: "phone",
-                    deviceName: "Rob's iPhone",
-                    personName: "Rob",
-                    isMe: true,
+                locationSample(
                     latitude: landed.latitude,
                     longitude: landed.longitude,
-                    accuracyMeters: 10,
-                    positionType: "Wifi",
                     timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60)
                 )
             )
         }
         _ = try await store.record(samples)
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
-            addressLoader: { _, _ in nil },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) },
-            clock: TestClock(start: now).wallClock
-        )
+        let model = LocationWindowModel.testing(store: store, clock: TestClock(start: now).wallClock)
 
         model.sheet = .adding
         await model.addPlace(
@@ -168,17 +138,8 @@ extension LocationWindowModelTests {
 
     @MainActor
     func testEditingPlaceUpdatesExistingRowInsteadOfRecreatingIt() async throws {
-        let directory = temporaryDirectoryURL()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
-            addressLoader: { _, _ in "8 Orchard St" },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) }
-        )
+        let store = temporaryHistoryStore()
+        let model = LocationWindowModel.testing(store: store, addressLoader: { _, _ in "8 Orchard St" })
         await model.addPlace(name: "Home", latitude: 40.749_468, longitude: -74.941_196, radiusMeters: 100)
         await model.lookUpPlaceAddresses()
         let original = try XCTUnwrap(model.places.first)
@@ -193,7 +154,7 @@ extension LocationWindowModelTests {
             radiusMeters: 140
         )
 
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.count, 1)
         XCTAssertEqual(places[0].id, original.id)
         XCTAssertEqual(places[0].name, "My Home")
@@ -208,15 +169,10 @@ extension LocationWindowModelTests {
 extension LocationWindowModelTests {
     @MainActor
     func testWindowRefreshStopsWhenClosedAndRestartsOnReopen() async throws {
-        let directory = temporaryDirectoryURL()
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
         let counter = Counter()
         let clock = TestClock()
-        let model = LocationWindowModel(
-            store: LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite")),
-            venueLookup: noVenues,
-            session: { session },
+        let model = LocationWindowModel.testing(
+            store: temporaryHistoryStore(),
             samplerStatus: {
                 counter.increment()
                 return LocationSamplerStatus(isRunning: false)
@@ -255,13 +211,8 @@ extension LocationWindowModelTests {
         let directory = try makeTemporaryDirectory()
         let blockedDirectory = directory.appendingPathComponent("not-a-directory")
         try Data().write(to: blockedDirectory)
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: LocationHistoryStore(url: blockedDirectory.appendingPathComponent("history.sqlite")),
-            venueLookup: noVenues,
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: false) }
+        let model = LocationWindowModel.testing(
+            store: LocationHistoryStore(url: blockedDirectory.appendingPathComponent("history.sqlite"))
         )
         let visit = Visit(
             samples: [],
@@ -270,7 +221,7 @@ extension LocationWindowModelTests {
             arrival: Date(),
             lastObserved: Date(),
             ending: .ongoing,
-            place: nil
+            match: .unnamed
         )
         model.sheet = .adding
         await model.addPlace(name: " \n", latitude: 40, longitude: -73, radiusMeters: 80)
@@ -293,15 +244,7 @@ extension LocationWindowModelTests {
         XCTAssertTrue(model.places.isEmpty)
         XCTAssertNil(model.savedPlace, "A save that failed is never marked as done")
 
-        let place = NamedPlace(
-            id: "1",
-            name: "Office",
-            latitude: 40,
-            longitude: -73,
-            radiusMeters: 80,
-            source: "manual",
-            createdAt: Date()
-        )
+        let place = namedPlace("Office", at: (latitude: 40, longitude: -73), radiusMeters: 80)
         model.sheet = .listing
         XCTAssertNil(model.placeError, "A sheet that opens must not show another sheet's failure")
         await model.deletePlace(place)
@@ -317,20 +260,14 @@ extension LocationWindowModelTests {
 
     @MainActor
     func testPlaceAddressesAreKeptOnceFoundAndSayWhenThereIsNoStreet() async throws {
-        let directory = temporaryDirectoryURL()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
+        let store = temporaryHistoryStore()
         let lookups = Counter()
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
+        let model = LocationWindowModel.testing(
             store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
             addressLoader: { latitude, _ in
                 lookups.increment()
                 return latitude > 40 ? "1 Main St" : nil
-            },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) }
+            }
         )
         await model.addPlace(name: "Office", latitude: 40.7, longitude: -73.9, radiusMeters: 100)
         await model.addPlace(name: "Pier", latitude: 10, longitude: -73.9, radiusMeters: 100)
@@ -355,17 +292,8 @@ extension LocationWindowModelTests {
 
     @MainActor
     func testPlaceSheetsAreAsTallAsTheirContentUpToAMaximum() async throws {
-        let directory = temporaryDirectoryURL()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
-            addressLoader: { _, _ in "1 Main St" },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) }
-        )
+        let store = temporaryHistoryStore()
+        let model = LocationWindowModel.testing(store: store, addressLoader: { _, _ in "1 Main St" })
         var scrolls = false
         func height<Sheet: View>(_ sheet: Sheet) -> CGFloat {
             let host = NSHostingView(rootView: sheet)
@@ -431,40 +359,24 @@ extension LocationWindowModelTests {
 extension LocationWindowModelTests {
     @MainActor
     func testANewerReloadReplacesTheOneInFlight() async throws {
-        let directory = temporaryDirectoryURL()
         let now = noonToday()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"), now: { now })
+        let store = temporaryHistoryStore(now: { now })
         var samples: [LocationSample] = []
         for minutesAgo in stride(from: 60, through: 5, by: -10) {
             samples.append(
-                LocationSample(
-                    deviceID: "phone",
-                    deviceName: "Rob's iPhone",
-                    personName: "Rob",
-                    isMe: true,
-                    latitude: 40.7464,
-                    longitude: -74.9445,
-                    accuracyMeters: 20,
-                    positionType: "Wifi",
-                    timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60)
-                )
+                locationSample(timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60))
             )
         }
         _ = try await store.record(samples)
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
         let calls = Counter()
         let gate = AsyncGate()
-        let model = LocationWindowModel(
+        let model = LocationWindowModel.testing(
             store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
             addressLoader: { _, _ in
                 guard calls.increment() == 1 else { return "Second St" }
                 await gate.wait()
                 return "First St"
             },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) },
             clock: TestClock(start: now).wallClock
         )
 
@@ -486,34 +398,14 @@ extension LocationWindowModelTests {
 extension LocationWindowModelTests {
     @MainActor
     func testTicksReloadOnlyWhenTheStoreChanges() async throws {
-        let directory = temporaryDirectoryURL()
         let now = Date()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"), now: { now })
+        let store = temporaryHistoryStore(now: { now })
         func fix(minutesAgo: Double) -> LocationSample {
-            LocationSample(
-                deviceID: "phone",
-                deviceName: "Rob's iPhone",
-                personName: "Rob",
-                isMe: true,
-                latitude: 40.7464,
-                longitude: -74.9445,
-                accuracyMeters: 20,
-                positionType: "Wifi",
-                timestamp: now.addingTimeInterval(-minutesAgo * 60)
-            )
+            locationSample(timestamp: now.addingTimeInterval(-minutesAgo * 60))
         }
         _ = try await store.record([fix(minutesAgo: 30), fix(minutesAgo: 20)])
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
         let clock = TestClock(start: now)
-        let model = LocationWindowModel(
-            store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
-            addressLoader: { _, _ in nil },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) },
-            clock: clock.wallClock
-        )
+        let model = LocationWindowModel.testing(store: store, clock: clock.wallClock)
         model.startRefreshing()
         defer { model.stopRefreshing() }
         await model.settle()
@@ -543,15 +435,7 @@ extension LocationWindowModelTests {
 
     @MainActor
     func testReopeningTheWindowReturnsToToday() {
-        let directory = temporaryDirectoryURL()
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite")),
-            venueLookup: noVenues,
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: false) }
-        )
+        let model = LocationWindowModel.testing(store: temporaryHistoryStore())
         model.step(by: -3)
         XCTAssertFalse(model.isToday)
         let dayBefore = model.selectedDay
@@ -577,8 +461,7 @@ extension LocationWindowModelTests {
     /// (docs/solutions/ui-bugs/searched-place-address-shift.md).
     @MainActor
     func testRenamingAStopsPlaceKeepsItsCentreAndSource() async throws {
-        let directory = temporaryDirectoryURL()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
+        let store = temporaryHistoryStore()
         let searched = try await store.setPlace(
             name: "Office",
             latitude: 40.7340,
@@ -586,15 +469,7 @@ extension LocationWindowModelTests {
             radiusMeters: 150,
             source: NamedPlaceSource.person
         )
-        let (storage, _) = storageInMemory()
-        let session = ICloudSession(transport: ScriptedTransport(), storage: storage)
-        let model = LocationWindowModel(
-            store: store,
-            venueLookup: VenueLookup { _, _, _ in [] },
-            addressLoader: { _, _ in nil },
-            session: { session },
-            samplerStatus: { LocationSamplerStatus(isRunning: true) }
-        )
+        let model = LocationWindowModel.testing(store: store)
         let visit = Visit(
             samples: [],
             latitude: 40.7345,
@@ -602,7 +477,7 @@ extension LocationWindowModelTests {
             arrival: Date(),
             lastObserved: Date(),
             ending: .ongoing,
-            place: searched
+            match: .inside(searched)
         )
 
         model.sheet = .naming(visit)
@@ -610,7 +485,7 @@ extension LocationWindowModelTests {
         model.sheet = .naming(visit)
         await model.name(visit, as: "Work", radiusMeters: 90, kind: NamedPlaceKind.label)
 
-        let places = try await store.places()
+        let places = try await store.places(includePeople: true)
         XCTAssertEqual(places.count, 1, "A rename never adds a second place")
         XCTAssertEqual(places[0].id, searched.id)
         XCTAssertEqual(places[0].name, "Work")
