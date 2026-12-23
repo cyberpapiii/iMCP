@@ -8,6 +8,8 @@ enum ICloudEndpoint {
     static let auth = URL(string: "https://idmsa.apple.com/appleauth/auth")!
     static let home = URL(string: "https://www.icloud.com")!
     static let setup = URL(string: "https://setup.icloud.com/setup/ws/1")!
+    /// Find My's service on the account's own host, `ICloudAccount.findMy`.
+    static let findMyService = "fmipservice"
 
     /// The iCloud web app's own OAuth client. Apple rejects unknown ones.
     static let widgetKey = "d39ba9916b7251055b22c7f910e2ea796ee65e98b2ddecea8f5dde8d9d1a815d"
@@ -69,6 +71,17 @@ enum PasswordAttemptGuard {
     }
 }
 
+/// The headers Apple hands a sign-in's tokens back in. `scnt`, the session id,
+/// and the attributes are also echoed on the next request.
+private enum ICloudAuthHeader {
+    static let sessionID = "X-Apple-ID-Session-Id"
+    static let scnt = "scnt"
+    static let sessionToken = "X-Apple-Session-Token"
+    static let trustToken = "X-Apple-TwoSV-Trust-Token"
+    static let accountCountry = "X-Apple-ID-Account-Country"
+    static let authAttributes = "X-Apple-Auth-Attributes"
+}
+
 /// The tokens Apple hands back in response headers, accumulated across the
 /// steps of a sign-in. Every value here arrives as a header, several of them on
 /// 302 responses, which is why the client refuses to follow redirects.
@@ -83,12 +96,12 @@ struct ICloudAuthState: Equatable, Sendable {
     /// Apple's header-to-field mapping. A step that returns a header not listed
     /// here is a step whose value nothing reads.
     mutating func absorb(_ response: ICloudHTTPResponse) {
-        sessionID = response.header("X-Apple-ID-Session-Id") ?? sessionID
-        scnt = response.header("scnt") ?? scnt
-        sessionToken = response.header("X-Apple-Session-Token") ?? sessionToken
-        trustToken = response.header("X-Apple-TwoSV-Trust-Token") ?? trustToken
-        accountCountry = response.header("X-Apple-ID-Account-Country") ?? accountCountry
-        authAttributes = response.header("X-Apple-Auth-Attributes") ?? authAttributes
+        sessionID = response.header(ICloudAuthHeader.sessionID) ?? sessionID
+        scnt = response.header(ICloudAuthHeader.scnt) ?? scnt
+        sessionToken = response.header(ICloudAuthHeader.sessionToken) ?? sessionToken
+        trustToken = response.header(ICloudAuthHeader.trustToken) ?? trustToken
+        accountCountry = response.header(ICloudAuthHeader.accountCountry) ?? accountCountry
+        authAttributes = response.header(ICloudAuthHeader.authAttributes) ?? authAttributes
     }
 }
 
@@ -1720,15 +1733,14 @@ actor ICloudAuthClient {
     /// session token is the difference between a stale token and one that was
     /// never issued, and the status code cannot tell them apart.
     private static func tokenHeadersPresent(in response: ICloudHTTPResponse) -> String {
-        let names = [
-            "X-Apple-Session-Token": "session",
-            "X-Apple-TwoSV-Trust-Token": "trust",
-            "X-Apple-ID-Account-Country": "country",
-            "X-Apple-ID-Session-Id": "sessionId",
+        [
+            (ICloudAuthHeader.accountCountry, "country"),
+            (ICloudAuthHeader.sessionID, "sessionId"),
+            (ICloudAuthHeader.sessionToken, "session"),
+            (ICloudAuthHeader.trustToken, "trust"),
         ]
-        return names.keys.sorted()
-            .compactMap { response.header($0) != nil ? names[$0] : nil }
-            .joined(separator: ",")
+        .compactMap { header, name in response.header(header) != nil ? name : nil }
+        .joined(separator: ",")
     }
 
     /// 401 is how Apple answers a wrong Apple ID or password. Every other
@@ -1789,10 +1801,10 @@ actor ICloudAuthClient {
             "X-Apple-Frame-Id": clientID,
             "X-Apple-Widget-Key": ICloudEndpoint.widgetKey,
         ]
-        if let scnt = state.scnt { headers["scnt"] = scnt }
-        if let sessionID = state.sessionID { headers["X-Apple-ID-Session-Id"] = sessionID }
+        if let scnt = state.scnt { headers[ICloudAuthHeader.scnt] = scnt }
+        if let sessionID = state.sessionID { headers[ICloudAuthHeader.sessionID] = sessionID }
         if let attributes = state.authAttributes {
-            headers["X-Apple-Auth-Attributes"] = attributes
+            headers[ICloudAuthHeader.authAttributes] = attributes
         }
         return headers
     }
