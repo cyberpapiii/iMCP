@@ -24,7 +24,6 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         clock = TestClock()
         presenter = ConnectionApprovalPresenter(
             window: window,
-            timeout: PhaseDeadline.approvalPrompt,
             clock: clock.wallClock,
             pairingOutcomes: outcomes.eraseToAnyPublisher()
         )
@@ -215,7 +214,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
         let prompt = window.model.prompt
         XCTAssertEqual(prompt?.request.verifiedFingerprint, fingerprint)
-        XCTAssertEqual(prompt?.deadline, clock.wallClock.date(after: PhaseDeadline.approvalPrompt))
+        XCTAssertEqual(prompt?.deadline, clock.wallClock.date(after: ConnectionApprovalPresenter.timeout))
     }
 
     /// Nobody answering in time declines the request, and the window stays
@@ -223,7 +222,7 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
     func testARequestNobodyAnswersIsDeclinedAtItsDeadline() async {
         let a = ask(idA)
         await waitUntilAsking(idA)
-        clock.advance(by: PhaseDeadline.approvalPrompt - .seconds(1))
+        clock.advance(by: ConnectionApprovalPresenter.timeout - .seconds(1))
         XCTAssertEqual(window.model.prompt?.phase, .asking)
 
         clock.advance(by: 1)

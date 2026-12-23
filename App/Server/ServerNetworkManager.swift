@@ -10,7 +10,7 @@ actor ServerNetworkManager {
     private struct Connection {
         var session = ConnectionSession()
         var fingerprint: String?
-        var access: ClientAccess = .all
+        var access: ClientAccess = .selected([])
         var policyUnavailable = false
         let manager: MCPConnectionManager
         var approval: Task<ApprovalAnswer, Never>?
@@ -44,7 +44,22 @@ actor ServerNetworkManager {
     private(set) var metrics = ToolMetrics()
     private var budget = ExecutionBudget()
 
-    func revoke(_ fingerprint: String?) async {
+    /// Saves the client's new access, then closes its connections. False when
+    /// it could not be saved; the open connections then keep what they had.
+    func setAccess(_ access: ClientAccess, for client: PairedClient) async -> Bool {
+        await pairedClients.setAccess(access, for: client) { await self.revoke($0) }
+    }
+
+    func unpair(fingerprint: String) async {
+        await pairedClients.remove(fingerprint: fingerprint) { await self.revoke($0) }
+    }
+
+    func unpairAll() async {
+        await pairedClients.reset { await self.revoke($0) }
+    }
+
+    /// Closes the connections open under `fingerprint`, or under every key for nil.
+    private func revoke(_ fingerprint: String?) async {
         let ids = connections.compactMap { id, connection in
             connection.fingerprint != nil && (fingerprint == nil || fingerprint == connection.fingerprint) ? id : nil
         }

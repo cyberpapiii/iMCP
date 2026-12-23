@@ -55,7 +55,6 @@ final class AgentWorkloadTests: XCTestCase {
             clock: .live,
             prompt: prompt.prompt
         )
-        store?.invalidate = { [weak server] key in await server?.revoke(key) }
         await server.setEnabled(true)
         await server.updateEnabledServices(Set(entries.map(\.id)))
         return server
@@ -359,10 +358,10 @@ extension AgentWorkloadTests {
             params: ["name": "fixture_read", "task": [:], "arguments": ["limit": 99]]
         )
         let taskID = try XCTUnwrap((work["task"] as? [String: Any])?["taskId"] as? String)
-        let saved = await store.setAccess(.readOnly, for: legacy)
+        let saved = await server.setAccess(.readOnly, for: legacy)
         XCTAssertTrue(saved)
         try await first.waitForClose()
-        let stale = await store.setAccess(.all, for: legacy)
+        let stale = await server.setAccess(.all, for: legacy)
         XCTAssertFalse(stale)
         let restricted = try await LoopbackClient.connect(to: server)
         defer { restricted.close() }
@@ -382,10 +381,10 @@ extension AgentWorkloadTests {
         XCTAssertEqual((stillAllowed["tools"] as? [Any])?.count, 1)
         let current = try XCTUnwrap(store.clients?.first)
         item.failSave = true
-        let failed = await store.setAccess(.all, for: current)
+        let failed = await server.setAccess(.all, for: current)
         XCTAssertFalse(failed)
         item.failSave = false
-        let reopened = await store.setAccess(.selected(["fixture_read"]), for: current)
+        let reopened = await server.setAccess(.selected(["fixture_read"]), for: current)
         XCTAssertTrue(reopened)
         try await restricted.waitForClose()
         let selected = try await LoopbackClient.connect(to: server)
@@ -393,7 +392,7 @@ extension AgentWorkloadTests {
         try await selected.authenticate(with: key)
         let list = try await selected.request("tools/list", params: modern)
         XCTAssertEqual((list["tools"] as? [Any])?.count, 1)
-        await store.remove(fingerprint: id)
+        await server.unpair(fingerprint: id)
         try await selected.waitForClose()
     }
 

@@ -187,6 +187,7 @@ struct SettingsView: View {
         case .clients:
             ClientsSettingsView(
                 pairedClientStore: pairedClients,
+                server: serverController.networkManager,
                 toolChoices: toolChoices,
                 showConnectClient: showConnectClient
             )
@@ -731,6 +732,7 @@ struct AboutSettingsView: View {
 
 struct ClientsSettingsView: View {
     @ObservedObject var pairedClientStore: PairedClientStore
+    let server: ServerNetworkManager
     let toolChoices: @MainActor () -> [ToolChoice]
     let showConnectClient: @MainActor () -> Void
     @State private var editing: PairedClient?
@@ -809,7 +811,7 @@ struct ClientsSettingsView: View {
                     Button("Save") {
                         saving = true
                         Task {
-                            if await pairedClientStore.setAccess(draft, for: client) {
+                            if await server.setAccess(draft, for: client) {
                                 editing = nil
                             } else {
                                 saveFailed = true
@@ -856,25 +858,23 @@ struct ClientsSettingsView: View {
                 editing = client
             }
             Button("Unpair…") {
-                unpairRequest = .clients([client])
+                unpairRequest = .client(client)
             }
             .glassButtonStyle()
         }
         .contextMenu {
             Button("Unpair", role: .destructive) {
-                unpairRequest = .clients([client])
+                unpairRequest = .client(client)
             }
         }
     }
 
     private func unpair(_ request: UnpairRequest) {
-        guard let fingerprints = request.fingerprints else {
-            Task { await pairedClientStore.reset() }
-            return
-        }
         Task {
-            for fingerprint in fingerprints {
-                await pairedClientStore.remove(fingerprint: fingerprint)
+            if let fingerprint = request.fingerprint {
+                await server.unpair(fingerprint: fingerprint)
+            } else {
+                await server.unpairAll()
             }
         }
     }

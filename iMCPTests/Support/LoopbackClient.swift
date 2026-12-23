@@ -153,7 +153,7 @@ actor ApprovalPromptRecorder {
     private let answer: ApprovalAnswer
     private let cancellations = CountLatch()
 
-    init(answer: ApprovalAnswer = .approved(pair: false), gate: AsyncGate? = nil) {
+    init(answer: ApprovalAnswer = .approved(pair: false, access: .all), gate: AsyncGate? = nil) {
         self.answer = answer
         self.gate = gate
     }

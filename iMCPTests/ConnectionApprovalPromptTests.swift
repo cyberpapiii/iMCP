@@ -53,13 +53,13 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testASecondRequestTakesOverTheSameWindow() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answersA: [ApprovalAnswer] = []
+        var answersB: [ApprovalAnswer] = []
 
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 1,
-            onApprove: { answers.append("approve A pair=\($0)") },
-            onDeny: { answers.append("deny A") }
+            onAnswer: { answersA.append($0) }
         )
         let window = controller.window
         XCTAssertEqual(window?.isVisible, true)
@@ -74,17 +74,17 @@ final class ConnectionApprovalPromptTests: XCTestCase {
         controller.showApprovalWindow(
             prompt(idB),
             waiting: 0,
-            onApprove: { answers.append("approve B pair=\($0)") },
-            onDeny: { answers.append("deny B") }
+            onAnswer: { answersB.append($0) }
         )
         XCTAssertTrue(controller.window === window)
         XCTAssertEqual(controller.model.prompt?.request.connectionID, idB)
         XCTAssertEqual(controller.model.prompt?.countText, "2 of 2")
         XCTAssertFalse(controller.model.pairOnApprove)
-        XCTAssertEqual(answers, [])
+        XCTAssertEqual(answersA + answersB, [])
 
         window?.close()
-        XCTAssertEqual(answers, ["deny B"])
+        XCTAssertEqual(answersA, [])
+        XCTAssertEqual(answersB, [.denied])
         XCTAssertNil(controller.model.prompt)
         XCTAssertEqual(
             NSApp.windows.filter { $0.title == "Connection Request" && $0.isVisible }.count,
@@ -95,12 +95,11 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testATimedOutPromptStaysToSaySoAndCannotBeAnswered() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answers: [ApprovalAnswer] = []
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 0,
-            onApprove: { _ in answers.append("approve") },
-            onDeny: { answers.append("deny") }
+            onAnswer: { answers.append($0) }
         )
 
         controller.showTimedOut()
@@ -114,12 +113,11 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testAPairedPromptStaysToSaySoAndCannotBeAnswered() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        var answers: [String] = []
+        var answers: [ApprovalAnswer] = []
         controller.showApprovalWindow(
             prompt(idA),
             waiting: 0,
-            onApprove: { _ in answers.append("approve") },
-            onDeny: { answers.append("deny") }
+            onAnswer: { answers.append($0) }
         )
 
         controller.showPaired()
@@ -135,10 +133,10 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testANewRequestTakesOverAPairedPrompt() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        controller.showApprovalWindow(prompt(idA), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idA), waiting: 0, onAnswer: { _ in })
         controller.showPaired()
 
-        controller.showApprovalWindow(prompt(idB), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idB), waiting: 0, onAnswer: { _ in })
         XCTAssertEqual(controller.model.prompt?.request.connectionID, idB)
         XCTAssertEqual(controller.model.prompt?.phase, .asking)
     }
@@ -146,7 +144,7 @@ final class ConnectionApprovalPromptTests: XCTestCase {
     func testAQueuedRequestRaisesTheCountOnTheOpenPrompt() {
         let controller = ConnectionApprovalWindowController(activation: .inert)
         defer { controller.dismissActiveApproval() }
-        controller.showApprovalWindow(prompt(idA), waiting: 0, onApprove: { _ in }, onDeny: {})
+        controller.showApprovalWindow(prompt(idA), waiting: 0, onAnswer: { _ in })
         XCTAssertNil(controller.model.prompt?.countText)
         controller.updateWaiting(2)
         XCTAssertEqual(controller.model.prompt?.countText, "1 of 3")

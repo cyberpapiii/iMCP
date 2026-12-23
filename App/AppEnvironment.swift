@@ -95,7 +95,6 @@ final class AppEnvironment {
 
         let approvals = ConnectionApprovalPresenter(
             window: ConnectionApprovalWindowController(activation: host.activation),
-            timeout: PhaseDeadline.approvalPrompt,
             clock: .live,
             pairingOutcomes: pairedClients.pairingOutcomes.eraseToAnyPublisher()
         )
@@ -115,9 +114,6 @@ final class AppEnvironment {
             (try? catalog.get().choices(enabled: serverController.enabledServices)) ?? []
         }
         self.toolChoices = toolChoices
-        pairedClients.invalidate = { [weak network = serverController.networkManager] fingerprint in
-            await network?.revoke(fingerprint)
-        }
         appStatus = AppStatusModel(
             controller: serverController,
             iCloud: iCloud,
