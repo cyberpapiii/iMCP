@@ -62,7 +62,6 @@ final class CallHistoryService: BookmarkedDatabaseService {
 
             var calls: [[String: Value]] = []
             for record in records {
-
                 var call: [String: Value] = [
                     "@id": .string("call:\(record.id)"),
                     "direction": .string(record.isOutgoing ? "outgoing" : "incoming"),
@@ -102,11 +101,6 @@ final class CallHistoryService: BookmarkedDatabaseService {
         let isAnswered: Bool
         let isOutgoing: Bool
         let serviceProvider: String?
-
-        func matches(_ searchTerm: String) -> Bool {
-            (address?.localizedCaseInsensitiveContains(searchTerm) ?? false)
-                || (contactName?.localizedCaseInsensitiveContains(searchTerm) ?? false)
-        }
     }
 
     struct CallHistoryDatabase {
@@ -156,7 +150,7 @@ final class CallHistoryService: BookmarkedDatabaseService {
                     isOutgoing: row.bool(5),
                     serviceProvider: row.text(6)
                 )
-                if let searchTerm, !record.matches(searchTerm) { return nil }
+                if let searchTerm, !searchTerm.isFound(in: record.address, record.contactName) { return nil }
                 return record
             }
         }
