@@ -54,6 +54,16 @@
                ReferencedContainer = "container:iMCP.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "8F6A71ADC0CC6BD168A9167D"
+               BuildableName = "imcp-serverTests.xctest"
+               BlueprintName = "imcp-serverTests"
+               ReferencedContainer = "container:iMCP.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

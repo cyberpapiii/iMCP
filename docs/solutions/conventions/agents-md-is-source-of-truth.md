@@ -23,14 +23,15 @@ tags:
 ## Rule
 
 `AGENTS.md` holds all agent and contributor guidance: the architecture
-paragraph, `## Commands`, `## Key paths`, `## Records`, and
-`## Finishing a change`.
+paragraph, `## Commands`, `## Code map`, `## Standing rules`, `## Records`, and
+`## Finishing a change`. What each folder owns, in detail, is in
+`docs/code-map.md`, which is read when a folder is being changed.
 `CLAUDE.md` is only this pointer, kept because some tools load that filename:
 
 ```markdown
 # CLAUDE.md
 
-This project's agent and contributor guidance lives in [AGENTS.md](AGENTS.md).
+@AGENTS.md
 ```
 
 - Edit `AGENTS.md` for any standing instruction. Never copy the body back into
@@ -38,6 +39,13 @@ This project's agent and contributor guidance lives in [AGENTS.md](AGENTS.md).
 - New learnings go in `docs/solutions/<category>/` with YAML frontmatter
   (`module`, `tags`, `problem_type`). The `AGENTS.md` Records table is their
   only pointer.
+
+- `@AGENTS.md` is Claude Code's import syntax, so the guidance is loaded at the
+  start of a session. A plain link was not followed until an agent chose to.
+- Keep `AGENTS.md` short (about 15 KB). It once grew to 28 KB, close to the
+  32 KB at which Codex stops reading project instructions, and long enough
+  that agents' own file reads cut out the middle. Detail about one folder
+  belongs in `docs/code-map.md`.
 
 ## Why
 
@@ -47,4 +55,4 @@ The repo once held the body in `CLAUDE.md` with `AGENTS.md` as the pointer
 Two bodies drift the first time someone edits only one of them, and a
 flipped pointer leaves one tool family reading a file that no longer holds
 the guidance. One body and one pointer give every tool the same commands and
-key paths.
+code map.
