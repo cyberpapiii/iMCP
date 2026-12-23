@@ -293,7 +293,7 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
         return AppleDomain.contains(host, in: AppleDomain.account + AppleDomain.iCloud + AppleDomain.webContent)
     }
 
-    private static func autofillScript(accountName: String, password: String) -> String {
+    static func autofillScript(accountName: String, password: String) -> String {
         let account = jsonLiteral(accountName)
         let password = jsonLiteral(password)
         let rejected = jsonLiteral(credentialsRejectedMessage)

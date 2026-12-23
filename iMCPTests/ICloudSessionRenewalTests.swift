@@ -199,6 +199,22 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertNil(FindMyWebAuthorizer.PageCall("identity frame loaded"))
     }
 
+    /// The script's hosts and paths come from `AppleDomain` and
+    /// `ICloudEndpoint`. Only a live 450 runs it, so its text is pinned here.
+    @MainActor
+    func testFindMysPageScriptWatchesApplesHostsAndPaths() {
+        let script = FindMyWebAuthorizer.autofillScript(accountName: "user@example.com", password: "pw")
+        for text in [
+            #"/(^|\.)icloud\.com$/.test(location.hostname)"#,
+            #"/(^|\.)icloud\.com$/.test(url.hostname)"#,
+            #"/\/setup\/ws\/1\/|\/fmipservice\//.test(url.pathname)"#,
+            #"location.hostname !== "idmsa.apple.com""#,
+            #"path.endsWith("idmsa.apple.com/appleauth/auth/signin/complete")"#,
+        ] {
+            XCTAssertTrue(script.contains(text), text)
+        }
+    }
+
     /// When Apple still drops the session after the page, the one automatic
     /// password attempt is spent: the user is asked to sign in, not left on
     /// "waiting for Find My verification" while a dead session is polled.
