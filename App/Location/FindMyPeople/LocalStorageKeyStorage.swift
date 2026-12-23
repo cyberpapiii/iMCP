@@ -47,9 +47,7 @@ struct LocalStorageKeyStorage: Sendable {
     init(
         databaseKey: KeychainItemCalls,
         identitySecret: KeychainItemCalls,
-        randomSecret: @escaping @Sendable () -> Data? = {
-            LocalStorageKeyStorage.makeRandomSecret()
-        }
+        randomSecret: @escaping @Sendable () -> Data? = { LocalStorageKeyStorage.makeRandomSecret() }
     ) {
         self.databaseKeyItem = KeychainItemQueue(label: Self.databaseKeyService, keepsFound: true, calls: databaseKey)
         self.identitySecretItem = KeychainItemQueue(
@@ -72,22 +70,16 @@ struct LocalStorageKeyStorage: Sendable {
         await databaseKeyItem.load(within: deadline)
     }
 
-    func identitySecret(within deadline: Duration = KeychainItemQueue.promptDeadline) async
-        -> LocalStorageSecretLoadResult
-    {
-        await identitySecretItem.load(within: deadline)
+    func identitySecret() async -> LocalStorageSecretLoadResult {
+        await identitySecretItem.load(within: KeychainItemQueue.promptDeadline)
     }
 
-    /// Validation finishes before the Keychain item is touched. Keychain update
-    /// and add are atomic operations, so a failed write leaves the old key live.
-    func replaceDatabaseKey(
-        _ candidate: Data,
-        validate: @Sendable (Data) async throws -> Void
-    ) async throws {
+    /// Keychain update and add are atomic, so a failed write leaves the old key
+    /// live.
+    func replaceDatabaseKey(_ candidate: Data) async throws {
         guard candidate.count == Self.secretLength else {
             throw LocalStorageKeyStorageError.invalidDatabaseKey
         }
-        try await validate(candidate)
         let outcome = await databaseKeyItem.perform { item -> LocalStorageKeyStorageError? in
             guard item.read() != .unavailable else { return .databaseKeyUnavailable }
             return item.save(candidate) ? nil : .couldNotPersistDatabaseKey
@@ -123,7 +115,7 @@ struct LocalStorageKeyStorage: Sendable {
         await identitySecretItem.perform { $0.delete() }
     }
 
-    private static func makeRandomSecret() -> Data? {
+    static func makeRandomSecret() -> Data? {
         var data = Data(count: secretLength)
         let status = data.withUnsafeMutableBytes { bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)

@@ -116,7 +116,7 @@ final class FindMyPeopleBootstrapTests: XCTestCase {
     }
 
     func testPayloadRoundTripBindsKeyNonceBaselineAndInstallation() throws {
-        let payload = try FindMyPeopleBootstrap.encodePayload(
+        let payload = bootstrapPayload(
             databaseKey: databaseKey,
             nonce: nonce,
             baselineDigest: baselineDigest,
@@ -132,26 +132,18 @@ final class FindMyPeopleBootstrapTests: XCTestCase {
     }
 
     func testPayloadRejectsWrongLengthMagicAndInstallation() throws {
-        XCTAssertThrowsError(
-            try FindMyPeopleBootstrap.encodePayload(
-                databaseKey: Data(count: 31),
-                nonce: nonce,
-                baselineDigest: baselineDigest,
-                installationBinding: installationBinding
-            )
-        )
-
-        var payload = try FindMyPeopleBootstrap.encodePayload(
+        var payload = bootstrapPayload(
             databaseKey: databaseKey,
             nonce: nonce,
             baselineDigest: baselineDigest,
             installationBinding: installationBinding
         )
+        XCTAssertThrowsError(try FindMyPeopleBootstrap.decodePayload(payload.dropLast()))
         payload[0] ^= 0xFF
         XCTAssertThrowsError(try FindMyPeopleBootstrap.decodePayload(payload))
 
         let decoded = try FindMyPeopleBootstrap.decodePayload(
-            try FindMyPeopleBootstrap.encodePayload(
+            bootstrapPayload(
                 databaseKey: databaseKey,
                 nonce: nonce,
                 baselineDigest: baselineDigest,

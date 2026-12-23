@@ -36,3 +36,15 @@ func localStoragePerson(
         source: "findmylocateagent-localstorage"
     )
 }
+
+/// The payload the user-run capture seals: magic, nonce, baseline digest,
+/// installation binding, database key.
+func bootstrapPayload(
+    databaseKey: Data,
+    nonce: UUID,
+    baselineDigest: Data,
+    installationBinding: Data
+) -> Data {
+    FindMyPeopleBootstrap.payloadMagic + withUnsafeBytes(of: nonce.uuid) { Data($0) }
+        + baselineDigest + installationBinding + databaseKey
+}

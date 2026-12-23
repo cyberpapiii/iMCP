@@ -343,27 +343,6 @@ actor FindMyPeopleBootstrap {
         return data
     }
 
-    static func encodePayload(
-        databaseKey: Data,
-        nonce: UUID,
-        baselineDigest: Data,
-        installationBinding: Data
-    ) throws -> Data {
-        guard databaseKey.count == FindMyPeopleBootstrapPayload.Layout.databaseKey.count,
-            baselineDigest.count == FindMyPeopleBootstrapPayload.Layout.baselineDigest.count,
-            installationBinding.count == FindMyPeopleBootstrapPayload.Layout.installationBinding.count
-        else {
-            throw FindMyPeopleBootstrapError.invalidArtifact
-        }
-        var bytes = payloadMagic
-        var uuid = nonce.uuid
-        withUnsafeBytes(of: &uuid) { bytes.append(contentsOf: $0) }
-        bytes.append(baselineDigest)
-        bytes.append(installationBinding)
-        bytes.append(databaseKey)
-        return bytes
-    }
-
     static func decodePayload(_ data: Data) throws -> FindMyPeopleBootstrapPayload {
         typealias Layout = FindMyPeopleBootstrapPayload.Layout
         guard data.count == Layout.length, data[Layout.magic] == payloadMagic else {
@@ -504,13 +483,8 @@ actor FindMyPeopleBootstrap {
             case .found(let data): return data
             case .unavailable: return nil
             case .missing:
-                var data = Data(count: 32)
-                guard
-                    data.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) })
-                        == errSecSuccess,
-                    item.save(data)
-                else { return nil }
-                return data
+                guard let secret = LocalStorageKeyStorage.makeRandomSecret(), item.save(secret) else { return nil }
+                return secret
             }
         }
         guard let secret else { throw FindMyPeopleBootstrapError.keychainUnavailable }
