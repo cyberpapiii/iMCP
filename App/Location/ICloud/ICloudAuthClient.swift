@@ -881,16 +881,12 @@ actor ICloudAuthClient {
         // that proves `m1` on complete have to be the same ephemeral pair.
         let client = try SRPClient(accountName: accountName)
         let challenge = try await beginSRP(client: client, generation: generation)
-        let derived = try SRPClient.derivedPassword(
+        let proof = try client.proof(
             password: password,
             salt: challenge.salt,
             iterations: challenge.iteration,
-            protocol: challenge.passwordProtocol
-        )
-        let proof = try client.proof(
-            salt: challenge.salt,
-            serverPublicKey: challenge.serverPublicKey,
-            derivedPassword: derived
+            protocol: challenge.passwordProtocol,
+            serverPublicKey: challenge.serverPublicKey
         )
 
         if unattended {
@@ -903,7 +899,6 @@ actor ICloudAuthClient {
             accountName: accountName,
             challenge: challenge,
             proof: proof,
-            clientPublicKey: client.publicKey,
             generation: generation
         )
 
@@ -1168,7 +1163,6 @@ actor ICloudAuthClient {
         accountName: String,
         challenge: SRPChallenge,
         proof: SRPClient.Proof,
-        clientPublicKey: Data,
         generation: UInt
     ) async throws -> SRPCompletion {
         var body: [String: Any] = [

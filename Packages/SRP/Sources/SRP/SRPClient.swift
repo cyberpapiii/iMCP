@@ -84,9 +84,27 @@ public struct SRPClient {
         self.publicA = field.power(generator, secretA)
     }
 
+    /// The proof that this client knows `password`, for the values the server
+    /// sent on `signin/init`.
+    public func proof(
+        password: String,
+        salt: Data,
+        iterations: Int,
+        protocol passwordProtocol: SRPPasswordProtocol,
+        serverPublicKey: Data
+    ) throws -> Proof {
+        let derived = try Self.derivedPassword(
+            password: password,
+            salt: salt,
+            iterations: iterations,
+            protocol: passwordProtocol
+        )
+        return try proof(salt: salt, serverPublicKey: serverPublicKey, derivedPassword: derived)
+    }
+
     /// Stretches the password exactly as Apple's web client does. The result,
     /// not the password, is what enters the SRP exchange.
-    public static func derivedPassword(
+    static func derivedPassword(
         password: String,
         salt: Data,
         iterations: Int,
@@ -120,8 +138,7 @@ public struct SRPClient {
         return Data(derived)
     }
 
-    /// `derivedPassword` comes from `derivedPassword(password:…)`.
-    public func proof(salt: Data, serverPublicKey: Data, derivedPassword: Data) throws -> Proof {
+    func proof(salt: Data, serverPublicKey: Data, derivedPassword: Data) throws -> Proof {
         let width = field.byteCount
         let n = field.modulus
         let b = BigUInt(bigEndianBytes: serverPublicKey)
