@@ -465,12 +465,7 @@ final class LocationWindowModel: ObservableObject {
 
     private func currentHealth(now: Date) async -> Health {
         let session = session()
-        let icloud = ICloudStatus.summary(
-            state: session.state,
-            lastRenewedAt: session.lastRenewedAt,
-            pauseReason: session.pauseReason,
-            now: now
-        )
+        let icloud = ICloudStatus.report(of: session, now: now).summary
         let health = LocationHealth(session: session, sampler: await samplerStatus(), latestFixAt: latest?.at, now: now)
         var level = icloud.level
         if health.recordingNeedsAttention, level == .ok { level = .attention }

@@ -387,7 +387,6 @@ actor FindMyPeopleBootstrap {
         }
         guard current.isSafe,
             baseline.isSafe,
-            current.developerToolsSecurityEnabled == baseline.developerToolsSecurityEnabled,
             try current.stableDigest() == baseline.stableDigest()
         else { throw FindMyPeopleBootstrapError.securityNotRestored }
     }

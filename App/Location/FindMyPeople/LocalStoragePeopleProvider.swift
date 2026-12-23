@@ -477,7 +477,7 @@ actor LocalStoragePeopleProvider {
             defer {
                 if unreadable > 0 { log.notice("Skipped \(unreadable) local People rows with no readable position") }
             }
-            let people = try database.rows(
+            return try database.rows(
                 """
                 SELECT f.handlePrettyName, f.handleContactIdentifier, f.handleIdentifier,
                        f.handleServerIdentifier, sl.value
@@ -488,10 +488,6 @@ actor LocalStoragePeopleProvider {
                 let person = person(from: row)
                 if person == nil { unreadable += 1 }
                 return person
-            }
-            return people.sorted {
-                let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
-                return order == .orderedSame ? $0.serverIdentifier < $1.serverIdentifier : order == .orderedAscending
             }
         } catch is SQLiteQueryError {
             throw LocalStoragePeopleError.unsupportedSchema
