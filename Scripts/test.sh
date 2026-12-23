@@ -119,7 +119,7 @@ fi
 
 if [[ "$ISOLATED" == 1 && "$RUN_APP" == 1 ]]; then
   host="$IMCP_ROOT_DIR/.build/Fixtures/Build/Products/Debug/iMCP.app"
-  [[ "$(plutil -extract CFBundleIdentifier raw "$host/Contents/Info.plist")" == co.dododo.iMCP.fixture ]] || exit 2
+  [[ "$(imcp_bundle_id "$host")" == co.dododo.iMCP.fixture ]] || exit 2
 fi
 
 if [[ "${RUN_CLI}" == "1" ]]; then

@@ -133,6 +133,7 @@ actor FindMyPeopleBootstrap {
     )
     private static let privateKeyTag = Data("co.dododo.iMCP.find-my-people-bootstrap-rsa".utf8)
     static let payloadMagic = Data("iMCPFMP1".utf8)
+    static let maximumArtifactBytes = 16_384
 
     /// The bootstrap's Keychain items, one queue each. The prepared state and
     /// its one-time RSA key are made and cleared together, so the key's calls
@@ -551,7 +552,7 @@ actor FindMyPeopleBootstrap {
         guard fstat(descriptor, &metadata) == 0,
             (metadata.st_mode & S_IFMT) == S_IFREG,
             metadata.st_size >= 0,
-            metadata.st_size <= 16_384
+            metadata.st_size <= maximumArtifactBytes
         else {
             throw FindMyPeopleBootstrapError.invalidArtifact
         }
