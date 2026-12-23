@@ -542,12 +542,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         let (storage, _) = storageInMemory()
         await storage.save(stored())
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", status: 503)
@@ -558,7 +553,7 @@ final class ICloudSessionRenewalTests: XCTestCase {
         XCTAssertNil(first)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.verificationPending))
 
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn, "got \(session.state)")
         XCTAssertNil(session.lastInvalidationReason)

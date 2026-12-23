@@ -360,6 +360,9 @@ enum ICloudAuthError: Swift.Error, ClientFacingError, Equatable {
 /// two of its steps come from the user at unpredictable times: the password,
 /// then minutes later the verification code.
 ///
+    /// What a recovery's caller does as a password rung begins.
+    typealias WillSignIn = @Sendable () async -> Void
+
 /// The password is used to derive the SRP proof and is then written to the
 /// same data-protection Keychain item as Apple's tokens, so that when Apple
 /// throws the session away (which it does, on its own schedule, regardless of
@@ -371,7 +374,7 @@ actor ICloudAuthClient {
     private let webAuthorizer: FindMyWebAuthorizing
     /// Starts as a fresh id and becomes the stored one as soon as a stored
     /// session is read. See `ICloudCredentials.clientID`.
-    private(set) var clientID: String
+    private(set) var clientID = UUID().uuidString.lowercased()
     /// Set when Find My's page signed in under its own client id: the stored
     /// id is then the wrong one, and the next write replaces it.
     private var clientIDNeedsWrite = false
@@ -393,21 +396,16 @@ actor ICloudAuthClient {
     /// Every late response must prove it still belongs to the current flow.
     private var authenticationGeneration: UInt = 0
     private var pendingAuthenticationGeneration: UInt?
-    /// What the running recovery does as a password rung begins. Bound per
-    /// task, so a recovery's hook is never another's.
-    @TaskLocal private static var willSignIn: @Sendable () async -> Void = {}
 
     init(
         transport: ICloudHTTPTransport,
         storage: ICloudCredentialStorage,
         webAuthorizer: FindMyWebAuthorizing,
-        clientID: String = UUID().uuidString.lowercased(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.transport = transport
         self.storage = storage
         self.webAuthorizer = webAuthorizer
-        self.clientID = clientID
         self.now = now
     }
 
@@ -425,18 +423,16 @@ actor ICloudAuthClient {
     /// page before the password is armed.
     func recover(
         _ trigger: ICloudRecoveryTrigger,
-        willSignIn: @escaping @Sendable () async -> Void = {}
+        willSignIn: WillSignIn = {}
     ) async -> ICloudRecoveryOutcome {
-        await Self.$willSignIn.withValue(willSignIn) {
-            switch trigger {
-            case .launch:
-                return await recoverAtLaunch()
-            case .findMyRejected:
-                if PasswordAttemptGuard.sentRecently(loaded, now: now()) { return .renewedRecently }
-                return Self.withoutKeychainVerdict(await recoverAfterRejection())
-            case .pausedPoll:
-                return Self.withoutKeychainVerdict(await recoverWhilePaused())
-            }
+        switch trigger {
+        case .launch:
+            return await recoverAtLaunch(willSignIn: willSignIn)
+        case .findMyRejected:
+            if PasswordAttemptGuard.sentRecently(loaded, now: now()) { return .renewedRecently }
+            return Self.withoutKeychainVerdict(await recoverAfterRejection(willSignIn: willSignIn))
+        case .pausedPoll:
+            return Self.withoutKeychainVerdict(await recoverWhilePaused(willSignIn: willSignIn))
         }
     }
 
@@ -461,7 +457,7 @@ actor ICloudAuthClient {
     /// Replaying stored endpoints makes a relaunch silent; Find My itself is
     /// the first to test them. Older snapshots without endpoints use Apple's
     /// cookie-based validator, which avoids another password sign-in.
-    private func recoverAtLaunch() async -> ICloudRecoveryOutcome {
+    private func recoverAtLaunch(willSignIn: WillSignIn) async -> ICloudRecoveryOutcome {
         let generation = authenticationGeneration
         let account: ICloudAccount
         do {
@@ -476,7 +472,7 @@ actor ICloudAuthClient {
             // A stale jar replays as cached endpoints, then Apple rejects the
             // validation too. The password path gets first try before the
             // user is asked.
-            return await signInAgain(after: iCloudErrorDetail(error))
+            return await signInAgain(after: iCloudErrorDetail(error), willSignIn: willSignIn)
         } catch {
             return Self.stopped(error) ?? .unreachable(error)
         }
@@ -488,14 +484,14 @@ actor ICloudAuthClient {
     /// Validates the stored browser session and probes Find My with it. Apple
     /// answers 200 to a validation it will not honour for Find My (seen after
     /// a reboot: validate 200, initClient 450), so only the probe counts.
-    private func recoverAfterRejection() async -> ICloudRecoveryOutcome {
+    private func recoverAfterRejection(willSignIn: WillSignIn) async -> ICloudRecoveryOutcome {
         let generation = authenticationGeneration
         let account: ICloudAccount
         do {
             hydrate(from: try await loadStored(generation: generation))
             account = try await validateAccount(generation: generation)
         } catch let error as ICloudAuthError where error.invalidatesSession {
-            return await signInAgain(after: iCloudErrorDetail(error))
+            return await signInAgain(after: iCloudErrorDetail(error), willSignIn: willSignIn)
         } catch {
             if let stopped = Self.stopped(error) { return stopped }
             Self.log.error(
@@ -505,7 +501,8 @@ actor ICloudAuthClient {
         }
         switch await probe(account, disarmingPasswordGuard: false) {
         case .accepted(let findMy): return .live(live(findMy))
-        case .rejected: return await authorizeFindMyService(after: Self.findMyRejectedRenewal)
+        case .rejected:
+            return await authorizeFindMyService(after: Self.findMyRejectedRenewal, willSignIn: willSignIn)
         case .indeterminate(let error): return .verificationPending(error)
         }
     }
@@ -514,7 +511,7 @@ actor ICloudAuthClient {
     /// My's own authorization, which `PasswordAttemptGuard` allows once per
     /// episode; never a full password sign-in. Anything short of an answer
     /// leaves the pause as it was.
-    private func recoverWhilePaused() async -> ICloudRecoveryOutcome {
+    private func recoverWhilePaused(willSignIn: WillSignIn) async -> ICloudRecoveryOutcome {
         let generation = authenticationGeneration
         let account: ICloudAccount
         do {
@@ -536,7 +533,8 @@ actor ICloudAuthClient {
         }
         switch await probe(account, disarmingPasswordGuard: true) {
         case .accepted(let findMy): return .live(live(findMy))
-        case .rejected: return await authorizeFindMyService(after: Self.findMyRejectedRenewal)
+        case .rejected:
+            return await authorizeFindMyService(after: Self.findMyRejectedRenewal, willSignIn: willSignIn)
         case .indeterminate(let error): return .unreachable(error)
         }
     }
@@ -547,7 +545,10 @@ actor ICloudAuthClient {
     /// Find My has its own password authorization layered over the browser
     /// session. Repair that narrower session first instead of replacing the
     /// entire browser session.
-    private func authorizeFindMyService(after rejection: String) async -> ICloudRecoveryOutcome {
+    private func authorizeFindMyService(
+        after rejection: String,
+        willSignIn: WillSignIn
+    ) async -> ICloudRecoveryOutcome {
         let generation = authenticationGeneration
         let account: ICloudAccount
         let own: PageCandidate
@@ -558,7 +559,7 @@ actor ICloudAuthClient {
             if state.sessionToken == nil || loaded == nil {
                 hydrate(from: credentials)
             }
-            await Self.willSignIn()
+            await willSignIn()
             try await armPasswordGuard(generation: generation)
             let before = transport.allCookies()
             let authorized = try await webAuthorizer.authorize(
@@ -711,10 +712,10 @@ actor ICloudAuthClient {
     /// is not enough the outcome says what is: a code, because the trust
     /// token has lapsed, or a full sign-in, because there is no password on
     /// file or Apple refused it.
-    private func signInAgain(after rejection: String) async -> ICloudRecoveryOutcome {
+    private func signInAgain(after rejection: String, willSignIn: WillSignIn) async -> ICloudRecoveryOutcome {
         let outcome: ICloudSignInOutcome
         do {
-            outcome = try await reauthenticate()
+            outcome = try await reauthenticate(willSignIn: willSignIn)
         } catch let error as ICloudAuthError where error.isPermanentReauthFailure {
             Self.log.error("re-sign-in failed permanently: \(iCloudErrorDetail(error), privacy: .public)")
             return .needsSignIn(rejection: rejection, error)
@@ -793,13 +794,13 @@ actor ICloudAuthClient {
     /// 30 days, and only Apple knows exactly), the outcome is
     /// `needsTwoFactorCode` and the code has already been sent to the user's
     /// devices.
-    private func reauthenticate() async throws -> ICloudSignInOutcome {
+    private func reauthenticate(willSignIn: WillSignIn) async throws -> ICloudSignInOutcome {
         let generation = beginAuthentication()
         let credentials = try await loadStored(generation: generation)
         let password = try PasswordAttemptGuard.password(forUnattendedSignInWith: credentials)
         loaded = credentials
         adoptClientID(from: credentials)
-        await Self.willSignIn()
+        await willSignIn()
         do {
             return try await signIn(
                 accountName: credentials.accountName,

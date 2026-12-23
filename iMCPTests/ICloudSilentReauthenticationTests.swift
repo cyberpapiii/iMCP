@@ -429,22 +429,17 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", json: ["content": [], "serverContext": [:]])
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
 
         await session.restoreIfNeeded()
         XCTAssertEqual(session.state, .needsReauthentication)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
 
-        await session.advance(clock, by: 59)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval - 1)
         XCTAssertEqual(transport.requests(matching: "validate").count, 1, "nothing before the interval")
         await session.advance(clock, by: 1)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn, "got \(session.state)")
         XCTAssertNil(session.lastInvalidationReason)
@@ -458,12 +453,7 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
         let (storage, storedData) = storageInMemory()
         await storage.save(stored(password: "pw"))
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         transport.stub("validate", status: 421)
         transport.stub("authorize/signin", headers: ["scnt": "scnt-1"])
@@ -477,7 +467,7 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
 
         _ = await session.renewRejectedClient()
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn)
         XCTAssertNil(session.lastInvalidationReason)
@@ -494,12 +484,7 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
         let (storage, _) = storageInMemory()
         await storage.save(stored(password: "pw"))
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         var repairBody = accountLoginBody()
         repairBody["termsUpdateNeeded"] = true
@@ -510,9 +495,9 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
 
         _ = await session.renewRejectedClient()
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired), "a 503 changes nothing")
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn)
         XCTAssertNil(session.lastInvalidationReason)
@@ -533,17 +518,12 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", json: ["content": [], "serverContext": [:]])
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
 
         await session.signIn(accountName: "user@example.com", password: "pw")
         XCTAssertEqual(session.lastInvalidationReason, .paused(.accountRepairRequired))
         XCTAssertFalse(session.isSignedIn)
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn)
         XCTAssertNil(session.lastInvalidationReason)
@@ -563,16 +543,11 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
         transport.stub("validate", json: accountLoginBody())
         transport.stub("initClient", json: ["content": [], "serverContext": [:]])
         let clock = TestClock()
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60,
-            clock: clock
-        )
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
 
         await session.signIn(accountName: "user@example.com", password: "pw")
         XCTAssertEqual(session.lastInvalidationReason, .paused(.verificationPending))
-        await session.advance(clock, by: 60)
+        await session.advance(clock, by: ICloudSession.recoveryRetryInterval)
 
         XCTAssertTrue(session.isSignedIn)
         XCTAssertNil(session.lastInvalidationReason)
@@ -770,7 +745,7 @@ final class ICloudSilentReauthenticationTests: XCTestCase {
             )
         }
         let clock = TestClock()
-        let session = ICloudSession(transport: transport, storage: storage, cookieWriteInterval: 60, clock: clock)
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         let findMy = try XCTUnwrap(session.findMy)
         transport.setCookies([webAuthCookie("first")], for: ICloudEndpoint.home)

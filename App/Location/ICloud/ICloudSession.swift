@@ -191,7 +191,7 @@ final class ICloudSession: ObservableObject {
     private let waitForNetwork: @Sendable () async -> Void
     /// Safe cookie validation interval while waiting for Apple account repair
     /// or Find My verification.
-    private let recoveryRetryInterval: TimeInterval
+    static let recoveryRetryInterval: TimeInterval = 5 * 60
     /// A client a launch restore adopted without a Find My probe. The first
     /// of its calls Apple accepts ends the recovery episode, as a probe would.
     private var unprovedClient: ObjectIdentifier?
@@ -204,7 +204,7 @@ final class ICloudSession: ObservableObject {
     /// Apple rotates a cookie on every Find My call, so without spacing each
     /// sample costs one secd write per call. A rotation that lands inside
     /// the window is not dropped: it is written once the window closes.
-    private let cookieWriteInterval: TimeInterval
+    static let cookieWriteInterval: TimeInterval = 60
     private var lastCookieWriteAt: Date?
     private var pendingCookieWrite: Task<Void?, Never>?
 
@@ -226,13 +226,9 @@ final class ICloudSession: ObservableObject {
         transport: ICloudHTTPTransport = ICloudHTTPClient(),
         storage: ICloudCredentialStorage = .production,
         webAuthorizer: FindMyWebAuthorizing,
-        cookieWriteInterval: TimeInterval = 60,
-        recoveryRetryInterval: TimeInterval = 5 * 60,
         clock: WallClock,
         waitForNetwork: @escaping @Sendable () async -> Void = ICloudSession.waitForUsableNetwork
     ) {
-        self.cookieWriteInterval = cookieWriteInterval
-        self.recoveryRetryInterval = recoveryRetryInterval
         self.clock = clock
         self.waitForNetwork = waitForNetwork
         self.client = ICloudAuthClient(
@@ -494,7 +490,7 @@ final class ICloudSession: ObservableObject {
     /// full password sign-in. It keeps polling across transient failures
     /// until cookie validation and Find My both accept the session.
     private func schedulePausedPoll() {
-        scheduleRecovery(.pausedPoll, after: max(0, recoveryRetryInterval)) { session, id in
+        scheduleRecovery(.pausedPoll, after: Self.recoveryRetryInterval) { session, id in
             guard case .paused = session.phase else { return nil }
             let outcome = await session.client.recover(.pausedPoll)
             guard session.claimRecovery(id), case .paused = session.phase else { return nil }
@@ -646,7 +642,7 @@ final class ICloudSession: ObservableObject {
         // A trailing write is already queued; it will pick this rotation up.
         if pendingCookieWrite != nil { return }
         if let lastCookieWriteAt {
-            let remaining = cookieWriteInterval - clock.now().timeIntervalSince(lastCookieWriteAt)
+            let remaining = Self.cookieWriteInterval - clock.now().timeIntervalSince(lastCookieWriteAt)
             if remaining > 0 {
                 let write = track(after: remaining) { session -> Void? in
                     session.pendingCookieWrite = nil
