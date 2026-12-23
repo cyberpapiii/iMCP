@@ -11,6 +11,22 @@ func peopleKeyStorage(
     LocalStorageKeyStorage(databaseKey: database.calls, identitySecret: identity.calls, randomSecret: randomSecret)
 }
 
+/// A Find My People gate that is on with both secrets stored, so what it
+/// answers is up to `loadPeople`.
+func peopleReady(
+    quiescePeopleSampling: @escaping @Sendable () async -> Void = {},
+    database: InMemoryKeychainItem = InMemoryKeychainItem(Data(repeating: 3, count: 32)),
+    identity: InMemoryKeychainItem = InMemoryKeychainItem(Data(repeating: 4, count: 32)),
+    loadPeople: @escaping FindMyPeopleReadiness.PeopleLoader = { _ in [] }
+) -> FindMyPeopleReadiness {
+    FindMyPeopleReadiness(
+        storage: peopleKeyStorage(database: database, identity: identity),
+        peopleEnabled: true,
+        quiescePeopleSampling: quiescePeopleSampling,
+        loadPeople: loadPeople
+    )
+}
+
 /// A friend as the LocalStorage provider reads one.
 func localStoragePerson(
     id: String,
