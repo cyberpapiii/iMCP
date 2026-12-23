@@ -63,12 +63,13 @@ final class MessageFrameScannerTests: XCTestCase {
         )
     }
 
-    func testPartialHeartbeatDoesNotDiscardPendingBytes() {
+    func testHeartbeatSplitInsideItsMagicIsDropped() {
         var scanner = MessageFrameScanner()
-        // Heartbeat prefix arrives; the scanner must wait for the rest, not
-        // discard it, so the following message survives intact.
-        XCTAssertEqual(scanner.messages(in: Data(heartbeat.prefix(4))), [])
-        XCTAssertEqual(scanner.messages(in: Data(heartbeat.dropFirst(4))), [])
+        // Split inside the magic bytes: the scanner must know a heartbeat by
+        // its first bytes and wait for the rest. This one's timestamp holds a
+        // newline, so taken for message bytes it would end a message.
+        XCTAssertEqual(scanner.messages(in: Data(heartbeat.prefix(2))), [])
+        XCTAssertEqual(scanner.messages(in: Data(heartbeat.dropFirst(2))), [])
         XCTAssertEqual(scanner.messages(in: message("{\"id\":1}") + newline), [message("{\"id\":1}")])
     }
 
@@ -317,7 +318,7 @@ final class StdinFrameScannerTests: XCTestCase {
         XCTAssertEqual(unterminated.disconnectReason, .messageTooLarge)
     }
 
-    func testAMessageOverTheLimitStopsTheProxy() {
+    func testAnUnterminatedMessageOverTheLimitIsRefused() {
         var scanner = StdinFrameScanner()
         let oversized = Data(repeating: UInt8(ascii: "a"), count: StdinFrameScanner.maximumFrameBytes + 1)
         XCTAssertThrowsError(try scanner.consume(oversized)) { error in

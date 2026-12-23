@@ -12,7 +12,6 @@
 		B0AA00050000000000000005 /* co.dododo.iMCP.always-on.plist in Copy LaunchAgent */ = {isa = PBXBuildFile; fileRef = B0AA00060000000000000006 /* co.dododo.iMCP.always-on.plist */; };
 		76F80A6E3EDBFB02048A6ED8 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E0E66768348853754D32208C /* Cocoa.framework */; };
 		826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */ = {isa = PBXBuildFile; productRef = DCE061F8A68D0CD546D919E2 /* ServiceLifecycle */; };
-		8DFCE9E4CBCBEB93A32E8560 /* ServiceLifecycleTestKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */; };
 		B0SRP0030000000000000003 /* SRP in Frameworks */ = {isa = PBXBuildFile; productRef = B0SRP0010000000000000001 /* SRP */; };
 		B0CAFE050000000000000005 /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = B0CAFE060000000000000006 /* MCP */; };
 		F80955702D7888920055B911 /* iMessage in Frameworks */ = {isa = PBXBuildFile; productRef = F809556F2D7888920055B911 /* iMessage */; };
@@ -174,7 +173,6 @@
 				76F80A6E3EDBFB02048A6ED8 /* Cocoa.framework in Frameworks */,
 				B0CAFE050000000000000005 /* MCP in Frameworks */,
 				826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */,
-				8DFCE9E4CBCBEB93A32E8560 /* ServiceLifecycleTestKit in Frameworks */,
 				F9E9902DC72D90F6C423EFE2 /* Logging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -320,7 +318,6 @@
 			name = "imcp-serverTests";
 			packageProductDependencies = (
 				DCE061F8A68D0CD546D919E2 /* ServiceLifecycle */,
-				1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */,
 				48ABEE9E6903427DD79096A1 /* Logging */,
 				B0CAFE060000000000000006 /* MCP */,
 			);
@@ -1006,11 +1003,6 @@
 		B0SRP0010000000000000001 /* SRP */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = SRP;
-		};
-		1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F825BDBD2D9AD00E0063ADD7 /* XCRemoteSwiftPackageReference "swift-service-lifecycle" */;
-			productName = ServiceLifecycleTestKit;
 		};
 		48ABEE9E6903427DD79096A1 /* Logging */ = {
 			isa = XCSwiftPackageProductDependency;
