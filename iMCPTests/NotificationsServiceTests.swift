@@ -17,8 +17,10 @@ final class NotificationsServiceTests: XCTestCase {
             title: "Match"
         )
         let window = NotificationWindow(
-            start: Date(timeIntervalSinceReferenceDate: 150),
-            end: Date(timeIntervalSinceReferenceDate: 250),
+            dates: DateWindow(
+                start: Date(timeIntervalSinceReferenceDate: 150),
+                end: Date(timeIntervalSinceReferenceDate: 250)
+            ),
             app: "com.example.app",
             searchTerm: "match"
         )
@@ -130,8 +132,10 @@ final class NotificationsServiceTests: XCTestCase {
 
         let result = LocalNotificationSource(databasePath: fixture.database.path).fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 150),
-                end: Date(timeIntervalSinceReferenceDate: 250),
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 150),
+                    end: Date(timeIntervalSinceReferenceDate: 250)
+                ),
                 app: "com.example.second"
             ),
             limit: 10
@@ -506,8 +510,10 @@ final class NotificationsServiceTests: XCTestCase {
 
         let filtered = source.fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 150),
-                end: Date(timeIntervalSinceReferenceDate: 250),
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 150),
+                    end: Date(timeIntervalSinceReferenceDate: 250)
+                ),
                 app: "com.example.second"
             )
         )
@@ -580,8 +586,10 @@ final class NotificationsServiceTests: XCTestCase {
 
         let windowed = RemoteNotificationSource(rootURL: fixture).fetch(
             NotificationWindow(
-                start: Date(timeIntervalSinceReferenceDate: 50),
-                end: Date(timeIntervalSinceReferenceDate: 150)
+                dates: DateWindow(
+                    start: Date(timeIntervalSinceReferenceDate: 50),
+                    end: Date(timeIntervalSinceReferenceDate: 150)
+                )
             )
         )
         XCTAssertEqual(windowed.records.map(\.nativeIdentifier), ["valid"])
@@ -739,7 +747,7 @@ final class NotificationsServiceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fixture) }
 
         let result = RemoteNotificationSource(rootURL: fixture, limits: .init(maximumRecords: 1)).fetch(
-            NotificationWindow(start: Date(timeIntervalSinceReferenceDate: 300))
+            NotificationWindow(dates: DateWindow(start: Date(timeIntervalSinceReferenceDate: 300)))
         )
         XCTAssertTrue(result.records.isEmpty)
         XCTAssertTrue(result.outcome.isTruncated)
