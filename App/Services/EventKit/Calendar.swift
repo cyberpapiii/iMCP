@@ -46,10 +46,7 @@ private let eventsFetchEnd = ToolArgument<ParsedDate?>.date(
         "End date/time (defaults to one week from startDate; one day if startDate is date-only). \(ArgumentDescription.localTimeAssumed)",
     alias: "end"
 )
-private let eventsFetchWindow = ToolArgument(
-    properties: eventsFetchStart.properties + eventsFetchEnd.properties,
-    aliases: eventsFetchStart.aliases + eventsFetchEnd.aliases
-) {
+private let eventsFetchWindow = ToolArgument(combining: [eventsFetchStart, eventsFetchEnd]) {
     try calendarEventsFetchWindow(from: $0)
 }
 
@@ -138,9 +135,16 @@ struct EventFields {
         self.alarms = alarms
     }
 
+    private static let boundsRequired = "Event start and end are required"
+
     static let create = fields(
-        start: "Start date/time for the event. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
-        end: "End date/time for the event. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
+        title: title.required("Event title is required").map { $0 },
+        start: start(
+            "Start date/time for the event. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight."
+        ).required(boundsRequired).map { $0 },
+        end: end(
+            "End date/time for the event. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight."
+        ).required(boundsRequired).map { $0 },
         calendar: "Calendar name, matched case-insensitively. Falls back to the default calendar.",
         isAllDay: .bool("isAllDay", documentedDefault: false),
         availability: .choice(
@@ -148,35 +152,41 @@ struct EventFields {
             description: availabilityDescription,
             among: EKEventAvailability.names,
             documentedDefault: .busy
-        ),
-        required: ["title", "start", "end"]
+        )
     )
 
     static let update = fields(
-        start: "New start date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
-        end: "New end date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
+        title: title,
+        start: start("New start date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight."),
+        end: end("New end date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight."),
         calendar: "Move the event to this calendar, matched case-insensitively",
         isAllDay: .bool(
             "isAllDay",
             description: "true widens the event to whole days. false needs start and end in the same call."
         ),
-        availability: .choice("availability", description: availabilityDescription, among: EKEventAvailability.names),
-        required: []
+        availability: .choice("availability", description: availabilityDescription, among: EKEventAvailability.names)
     )
 
     private static let availabilityDescription = "How the event marks the user's time to other people"
 
+    private static let title = ToolArgument<String?>.nonBlankString("title")
+
+    private static func start(_ description: String) -> ToolArgument<ParsedDate?> {
+        .date("start", description: description, alias: "startDate")
+    }
+
+    private static func end(_ description: String) -> ToolArgument<ParsedDate?> {
+        .date("end", description: description, alias: "endDate")
+    }
+
     private static func fields(
-        start startDescription: String,
-        end endDescription: String,
+        title: ToolArgument<String?>,
+        start: ToolArgument<ParsedDate?>,
+        end: ToolArgument<ParsedDate?>,
         calendar calendarDescription: String,
         isAllDay: ToolArgument<Bool?>,
-        availability: ToolArgument<EKEventAvailability?>,
-        required: [String]
+        availability: ToolArgument<EKEventAvailability?>
     ) -> ToolArgument<EventFields> {
-        let title = ToolArgument<String?>.nonBlankString("title")
-        let start = ToolArgument<ParsedDate?>.date("start", description: startDescription, alias: "startDate")
-        let end = ToolArgument<ParsedDate?>.date("end", description: endDescription, alias: "endDate")
         let calendar = ToolArgument<String?>.string("calendar", description: calendarDescription)
         let location = ToolArgument<String?>.string("location")
         let notes = ToolArgument<String?>.string("notes")
@@ -192,13 +202,8 @@ struct EventFields {
         let alarms = ToolArgument<[EKAlarm]?>("alarms", eventAlarmsSchema) { present in
             try present.map { try ArgumentValue.array($0, "alarms", eventAlarm) }
         }
-        let documented: [any ToolArgumentDeclaration] = [
-            title, start, end, calendar, location, notes, url, isAllDay, availability, alarms,
-        ]
         return ToolArgument(
-            properties: documented.flatMap(\.properties),
-            required: required,
-            aliases: documented.flatMap(\.aliases)
+            combining: [title, start, end, calendar, location, notes, url, isAllDay, availability, alarms]
         ) { arguments in
             EventFields(
                 title: try title(arguments),
@@ -218,7 +223,7 @@ struct EventFields {
     /// The start and end the event should take, or nil when nothing the caller
     /// sent changes them.
     ///
-    /// Create passes `current: nil`, which makes both bounds required. Update
+    /// `current` is nil for a new event, which needs both bounds. Update
     /// passes the event's own bounds: a lone `start` moves the event and keeps
     /// its length, a lone `end` changes only its length, and a lone
     /// `isAllDay: true` widens the bounds to whole days.
@@ -234,7 +239,7 @@ struct EventFields {
         }
 
         guard let rawStart = start?.date ?? current?.start else {
-            throw ToolInputError("Event start and end are required")
+            throw ToolInputError(Self.boundsRequired)
         }
         let newStart = calendar.normalizedStartDate(from: rawStart, isDateOnly: start?.isDateOnly ?? false)
 
@@ -255,7 +260,7 @@ struct EventFields {
         } else if let current {
             rawEnd = newStart.addingTimeInterval(current.end.timeIntervalSince(current.start))
         } else {
-            throw ToolInputError("Event start and end are required")
+            throw ToolInputError(Self.boundsRequired)
         }
         let endIsDateOnly = end?.isDateOnly ?? false
 
@@ -300,32 +305,23 @@ struct EventFields {
 private enum AlarmArgument {
     static let defaultRadius = 200
 
-    static let minutes = ToolArgument<TimeInterval>(
+    static let minutes = ToolArgument<TimeInterval?>(
         "minutes",
-        .integer(description: "Minutes before the event start to fire; a negative value fires after the start"),
-        isRequired: true
+        .integer(description: "Minutes before the event start to fire; a negative value fires after the start")
     ) { present in
-        guard let present else { throw ToolInputError("minutes is required") }
-        return try alarmRelativeOffset(minutes: present)
-    }
+        try present.map { try alarmRelativeOffset(minutes: $0) }
+    }.required("minutes is required")
     static let datetime = ToolArgument<ParsedDate?>.date(
         "datetime",
-        description: "Alarm date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight.",
-        isRequired: true
-    ).map { parsed -> ParsedDate in
-        guard let parsed else { throw ToolInputError("datetime is required") }
-        return parsed
-    }
+        description: "Alarm date/time. \(ArgumentDescription.localTimeAssumed) Date-only uses local midnight."
+    ).required("datetime is required")
     static let proximity = ToolArgument<EKAlarmProximity>.choice(
         "proximity",
         description: "Fire on arriving at or leaving the location",
         among: EKAlarmProximity.names,
         default: .defaultForAlarm
     )
-    static let locationTitle = ToolArgument<String>("locationTitle", .string(), isRequired: true) { present in
-        guard let present else { throw ToolInputError("locationTitle is required") }
-        return try ArgumentValue.string(present, "locationTitle")
-    }
+    static let locationTitle = ToolArgument<String?>.string("locationTitle").required("locationTitle is required")
     static let coordinate = ToolArgument.coordinate()
     static let radius = ToolArgument<Double>(
         "radius",
@@ -397,7 +393,9 @@ private func eventAlarm(from entry: Value) throws -> EKAlarm {
     }
     let typeName = try ArgumentValue.optional(config, "type", ArgumentValue.string) ?? "relative"
     guard let type = AlarmType.all.first(where: { $0.name == typeName }) else {
-        throw ToolInputError("unknown type \"\(typeName)\". Expected relative, absolute, or proximity.")
+        let names = AlarmType.all.map(\.name)
+        let expected = names.dropLast().joined(separator: ", ") + ", or " + names.suffix(1).joined()
+        throw ToolInputError("unknown type \"\(typeName)\". Expected \(expected).")
     }
     let alarm = try type.make(config)
     if let sound = try AlarmArgument.sound(config) {
@@ -426,21 +424,10 @@ private let eventAlarmsSchema: JSONSchema = .array(
     items: .anyOf(AlarmType.all.map(\.schema))
 )
 
-final class CalendarService: Service {
-    private let access = EventKitAccess(entity: .events, store: EKEventStore())
-    private var eventStore: EKEventStore { access.store }
-
+final class CalendarService: EventKitService {
     static let shared = CalendarService()
 
-    var permission: ServicePermission { .eventKit(.events) }
-
-    var isActivated: Bool {
-        get async { access.isGranted }
-    }
-
-    func activate() async throws {
-        try await access.activate()
-    }
+    let access = EventKitAccess(entity: .events, store: EKEventStore())
 
     /// Every occurrence of a recurring event shares one identifier, and
     /// `event(withIdentifier:)` always resolves it to the first one. With a
@@ -595,11 +582,7 @@ final class CalendarService: Service {
                     if let availability, event.availability != availability { continue }
                     if let alarms, event.hasAlarms != alarms { continue }
                     if let recurring, event.hasRecurrenceRules != recurring { continue }
-                    if let search, event.title?.localizedCaseInsensitiveContains(search) != true,
-                        event.location?.localizedCaseInsensitiveContains(search) != true
-                    {
-                        continue
-                    }
+                    if let search, !search.isFound(in: event.title, event.location) { continue }
                     events.append(event)
                     if events.count == limit { break }
                 }
@@ -618,9 +601,6 @@ final class CalendarService: Service {
             )
         ) { arguments in
             let fields = try EventFields.create(arguments)
-            guard fields.title != nil else {
-                throw ToolInputError("Event title is required")
-            }
             let event = EKEvent(eventStore: self.eventStore)
             event.calendar = self.eventStore.defaultCalendarForNewEvents
             try discardingChangesOnFailure(to: event) {

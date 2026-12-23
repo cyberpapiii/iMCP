@@ -192,6 +192,28 @@ final class WriteVerbMergeTests: XCTestCase {
         assertInputError(try applyEvent(["title": .string("Standup")], to: event))
     }
 
+    /// Creating checks its required fields while the arguments are parsed, so
+    /// a missing one is refused before the permission prompt.
+    func testCreateArgumentsNameTheMissingRequiredField() throws {
+        let start: Value = "2026-07-02T09:00:00Z"
+        for (arguments, message): ([String: Value], String) in [
+            (["start": start, "end": start], "Event title is required"),
+            (["title": .null, "start": start, "end": start], "Event title is required"),
+            (["title": "Standup", "end": start], "Event start and end are required"),
+            (["title": "Standup", "start": start], "Event start and end are required"),
+        ] {
+            XCTAssertThrowsError(try EventFields.create.validate(arguments)) { error in
+                XCTAssertEqual((error as? ToolInputError)?.message, message)
+            }
+        }
+        XCTAssertThrowsError(try ReminderFields.create.validate([:])) { error in
+            XCTAssertEqual((error as? ToolInputError)?.message, "Reminder title is required")
+        }
+        XCTAssertNoThrow(
+            try EventFields.create.validate(["title": "Standup", "startDate": start, "endDate": start])
+        )
+    }
+
     func testANullSpanIsReadAsAbsent() throws {
         XCTAssertEqual(try calendarEventSpan("")(["span": .null]), .thisEvent)
     }

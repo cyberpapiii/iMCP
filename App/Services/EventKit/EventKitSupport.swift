@@ -33,6 +33,25 @@ final class EventKitAccess {
     }
 }
 
+/// A service that reads and writes one kind of EventKit item.
+protocol EventKitService: Service {
+    var access: EventKitAccess { get }
+}
+
+extension EventKitService {
+    var eventStore: EKEventStore { access.store }
+
+    var permission: ServicePermission { .eventKit(access.entity) }
+
+    var isActivated: Bool {
+        get async { access.isGranted }
+    }
+
+    func activate() async throws {
+        try await access.activate()
+    }
+}
+
 /// How a caller names a calendar or reminder list, and what it is told when
 /// the name is wrong.
 extension EventKitEntity {

@@ -41,7 +41,6 @@ struct ContactFields {
         ("country", \.country),
     ]
 
-    /// contacts_create's fields: a given name that says something is required.
     static let create = fields(
         givenName: ToolArgument("givenName", .string(), isRequired: true) { present in
             // Contacts saves a card with a blank name, and nothing would find it.
@@ -52,7 +51,6 @@ struct ContactFields {
         }
     )
 
-    /// contacts_update's fields: every one optional.
     static let update = fields(givenName: .string("givenName"))
 
     private static func fields(givenName: ToolArgument<String?>) -> ToolArgument<ContactFields> {
@@ -85,12 +83,10 @@ struct ContactFields {
             }
             return address
         }
-        let all: [any ToolArgumentDeclaration] = [
+        return ToolArgument(combining: [
             givenName, familyName, organizationName, jobTitle, phoneNumbers, emailAddresses, postalAddresses,
             birthday,
-        ]
-        return ToolArgument(properties: all.flatMap(\.properties), required: all.flatMap(\.requiredKeys)) {
-            arguments in
+        ]) { arguments in
             ContactFields(
                 givenName: try givenName(arguments),
                 familyName: try familyName(arguments),
