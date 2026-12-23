@@ -201,17 +201,12 @@ struct ConnectionApprovalView: View {
 /// later one in place, and closes when none is left.
 @MainActor
 final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
-    private struct Handlers {
-        let approve: (_ pairClient: Bool) -> Void
-        let deny: () -> Void
-    }
-
     let model = ConnectionApprovalPromptModel()
     private let activation: WindowActivation
     private(set) var window: NSWindow?
     /// Set while a request is waiting for its answer. Cleared the moment it
     /// has one, so a button and the window's close cannot both answer.
-    private var handlers: Handlers?
+    private var onAnswer: ((ApprovalAnswer) -> Void)?
     /// Requests settled since the window opened, for "2 of 3".
     private var settled = 0
     private var closingNotice: Task<Void, Never>?
@@ -227,8 +222,7 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     func showApprovalWindow(
         _ prompt: ConnectionApprovalPrompt,
         waiting: Int,
-        onApprove: @escaping (_ pairClient: Bool) -> Void,
-        onDeny: @escaping () -> Void
+        onAnswer: @escaping (ApprovalAnswer) -> Void
     ) {
         closingNotice?.cancel()
         closingNotice = nil
@@ -243,7 +237,7 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
         var prompt = prompt
         prompt.position = settled + 1
         prompt.total = settled + 1 + waiting
-        handlers = Handlers(approve: onApprove, deny: onDeny)
+        self.onAnswer = onAnswer
         model.access = .readOnly
         model.pairOnApprove = false
         model.prompt = prompt
@@ -269,8 +263,8 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     /// The request on show was settled elsewhere and another follows it: the
     /// window stays for the next one.
     func retireActiveRequest() {
-        guard handlers != nil else { return }
-        handlers = nil
+        guard onAnswer != nil else { return }
+        onAnswer = nil
         settled += 1
         model.prompt?.phase = .answered
     }
@@ -291,7 +285,7 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
             dismissActiveApproval()
             return
         }
-        handlers = nil
+        onAnswer = nil
         model.prompt?.phase = phase
         closingNotice?.cancel()
         closingNotice = Task { [weak self] in
@@ -306,7 +300,7 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     /// Closes the window without answering. The presenter has already
     /// settled the request.
     func dismissActiveApproval() {
-        handlers = nil
+        onAnswer = nil
         closingNotice?.cancel()
         closingNotice = nil
         guard !isClosing else { return }
@@ -317,14 +311,14 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     /// a denial; otherwise the approval continuation leaks and every later
     /// approval queues forever.
     func windowWillClose(_ notification: Notification) {
-        let deny = handlers?.deny
-        handlers = nil
+        let onAnswer = onAnswer
+        self.onAnswer = nil
         closingNotice?.cancel()
         closingNotice = nil
         model.prompt = nil
         settled = 0
         isClosing = true
-        deny?()
+        onAnswer?(.denied)
         isClosing = false
     }
 
@@ -350,20 +344,20 @@ final class ConnectionApprovalWindowController: NSObject, NSWindowDelegate {
     }
 
     func approve(pair: Bool) {
-        answer { $0.approve(pair) }
+        answer(.approved(pair: pair, access: model.access))
     }
 
     func deny() {
-        answer { $0.deny() }
+        answer(.denied)
     }
 
     /// The window stays while the answer is delivered: whoever receives it
     /// either sends the next request here or closes the window.
-    private func answer(_ deliver: (Handlers) -> Void) {
-        guard let handlers else { return }
-        self.handlers = nil
+    private func answer(_ answer: ApprovalAnswer) {
+        guard let onAnswer else { return }
+        self.onAnswer = nil
         settled += 1
         model.prompt?.phase = .answered
-        deliver(handlers)
+        onAnswer(answer)
     }
 }

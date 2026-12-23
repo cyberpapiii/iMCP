@@ -32,6 +32,10 @@ final class PairedClientStoreTests: XCTestCase {
         return (subscription, { collected })
     }
 
+    private func isPaired(_ fingerprint: String) async -> Bool {
+        await store.pairedList(within: .seconds(5))?.contains { $0.fingerprint == fingerprint } ?? false
+    }
+
     func testAddAndContainsRoundTripThroughJSONEncoding() async throws {
         let addedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let client = PairedClient(fingerprint: fingerprintA, label: "Test Client", addedAt: addedAt)
@@ -39,7 +43,7 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(client, route: .approval)
         await store.settle()
 
-        let contains = await store.contains(fingerprint: fingerprintA)
+        let contains = await isPaired(fingerprintA)
         XCTAssertTrue(contains)
         XCTAssertEqual(store.clients, [client])
 
@@ -131,10 +135,10 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(PairedClient(fingerprint: fingerprintB, label: "B", addedAt: Date()), route: .approval)
         await store.settle()
 
-        await store.remove(fingerprint: fingerprintA)
+        await store.remove(fingerprint: fingerprintA, revoke: { _ in })
 
-        let containsA = await store.contains(fingerprint: fingerprintA)
-        let containsB = await store.contains(fingerprint: fingerprintB)
+        let containsA = await isPaired(fingerprintA)
+        let containsB = await isPaired(fingerprintB)
         XCTAssertFalse(containsA)
         XCTAssertTrue(containsB)
         XCTAssertEqual(store.clients?.count, 1)
@@ -145,11 +149,11 @@ final class PairedClientStoreTests: XCTestCase {
         await store.pair(PairedClient(fingerprint: fingerprintB, label: "B", addedAt: Date()), route: .approval)
         await store.settle()
 
-        await store.reset()
+        await store.reset(revoke: { _ in })
 
         XCTAssertEqual(store.clients, [])
-        let containsA = await store.contains(fingerprint: fingerprintA)
-        let containsB = await store.contains(fingerprint: fingerprintB)
+        let containsA = await isPaired(fingerprintA)
+        let containsB = await isPaired(fingerprintB)
         XCTAssertFalse(containsA)
         XCTAssertFalse(containsB)
 
@@ -201,12 +205,12 @@ final class PairedClientStoreTests: XCTestCase {
         let externalStorage = keychain.pairedClientStorage
         let externalClient = PairedClient(fingerprint: fingerprintB, label: "External", addedAt: Date())
 
-        let before = await store.contains(fingerprint: fingerprintB)
+        let before = await isPaired(fingerprintB)
         XCTAssertFalse(before)
 
         _ = await externalStorage.add(externalClient)
 
-        let after = await store.contains(fingerprint: fingerprintB)
+        let after = await isPaired(fingerprintB)
         XCTAssertTrue(after)
     }
 
@@ -332,8 +336,7 @@ final class PairedClientStoreTests: XCTestCase {
     }
 
     /// A Keychain prompt nobody answers holds a read for as long as it is up.
-    /// The list is then unavailable after the deadline, not empty, and a
-    /// client is not taken for paired.
+    /// The list is then unavailable after the deadline, not empty.
     func testAReadThatDoesNotAnswerInTimeIsUnavailable() async throws {
         let gate = DispatchSemaphore(value: 0)
         let paired = try JSONEncoder().encode([PairedClient(fingerprint: fingerprintA, label: "A", addedAt: Date())])
@@ -342,9 +345,7 @@ final class PairedClientStoreTests: XCTestCase {
         let storage = keychain.pairedClientStorage
 
         let all = await storage.all(within: .milliseconds(50))
-        let contains = await storage.contains(fingerprint: fingerprintA, within: .milliseconds(50))
         XCTAssertNil(all)
-        XCTAssertFalse(contains)
 
         // The answered read can finish before the next call, which then
         // reads afresh; that read must not wait on the gate too.

@@ -5,7 +5,7 @@ enum ApprovalAnswer: Equatable, Sendable {
     /// With `pair`, the client's verified key is saved so it is let in
     /// without asking next time. `PairedClientStore.pairingOutcomes` reports
     /// whether that worked.
-    case approved(pair: Bool, access: ClientAccess = .all)
+    case approved(pair: Bool, access: ClientAccess)
 }
 
 /// Asks the person at the Mac about one client. Returns `.denied` as soon as

@@ -32,7 +32,7 @@ final class AgentWorkloadTests: XCTestCase {
     ) async -> ServerNetworkManager {
         let entry = ServiceEntry(
             service: FixtureService(taskMode: taskMode),
-            kind: taskMode ? .shortcuts : .utilities,
+            kind: .utilities,
             enabledKey: "unused",
             defaultEnabled: true
         )
@@ -51,11 +51,10 @@ final class AgentWorkloadTests: XCTestCase {
             listener: nil,
             pairedClients: store ?? PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage),
             pairingCodes: PairingCodeIssuer(),
-            entries: entries,
+            catalog: Result { try ToolCatalog(entries: entries) },
             clock: .live,
             prompt: prompt.prompt
         )
-        store?.invalidate = { [weak server] key in await server?.revoke(key) }
         await server.setEnabled(true)
         await server.updateEnabledServices(Set(entries.map(\.id)))
         return server
@@ -266,6 +265,49 @@ extension AgentWorkloadTests {
         XCTAssertNotNil(result["content"])
     }
 
+    func testOnlyDisablingATasksOwnServiceCancelsIt() async throws {
+        let server = await fixture(taskMode: true)
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        try await client.initialize(tasks: true)
+        let created = try await client.request(
+            "tools/call",
+            params: ["name": "fixture_read", "task": [:], "arguments": ["limit": 99]]
+        )
+        let id = try XCTUnwrap((created["task"] as? [String: Any])?["taskId"] as? String)
+        for (enabled, status) in [([.utilities, .maps], "working"), ([], "cancelled")] as [(Set<ServiceKind>, String)] {
+            await server.updateEnabledServices(enabled)
+            _ = try await client.readLine()  // tools/list_changed
+            let task = try await client.request("tasks/get", params: ["taskId": id])
+            XCTAssertEqual(task["status"] as? String, status)
+        }
+    }
+
+    @MainActor
+    func testACatalogThatCannotBeBuiltIsReportedToTheClient() async throws {
+        let server = ServerNetworkManager(
+            listener: nil,
+            pairedClients: PairedClientStore(storage: InMemoryKeychainItem().pairedClientStorage),
+            pairingCodes: PairingCodeIssuer(),
+            catalog: .failure(ToolFailure("Duplicate tool name in registry: fixture_read")),
+            clock: .live,
+            prompt: ApprovalPromptRecorder().prompt
+        )
+        let client = try await LoopbackClient.connect(to: server)
+        defer { client.close() }
+        try await client.authenticate(with: P256.Signing.PrivateKey())
+        try await client.initialize()
+        do {
+            try await client.request("tools/list")
+            XCTFail("A broken catalog listed tools")
+        } catch let error as LoopbackClient.ReplyError {
+            XCTAssertTrue(error.message.contains("Duplicate tool name"), error.message)
+        }
+        let call = try await client.request("tools/call", params: ["name": "fixture_read"])
+        XCTAssertEqual(call["isError"] as? Bool, true)
+    }
+
     func testStatelessTasksNeedExtension() async throws {
         let server = await fixture(taskMode: true)
         let client = try await LoopbackClient.connect(to: server)
@@ -359,10 +401,10 @@ extension AgentWorkloadTests {
             params: ["name": "fixture_read", "task": [:], "arguments": ["limit": 99]]
         )
         let taskID = try XCTUnwrap((work["task"] as? [String: Any])?["taskId"] as? String)
-        let saved = await store.setAccess(.readOnly, for: legacy)
+        let saved = await server.setAccess(.readOnly, for: legacy)
         XCTAssertTrue(saved)
         try await first.waitForClose()
-        let stale = await store.setAccess(.all, for: legacy)
+        let stale = await server.setAccess(.all, for: legacy)
         XCTAssertFalse(stale)
         let restricted = try await LoopbackClient.connect(to: server)
         defer { restricted.close() }
@@ -382,10 +424,10 @@ extension AgentWorkloadTests {
         XCTAssertEqual((stillAllowed["tools"] as? [Any])?.count, 1)
         let current = try XCTUnwrap(store.clients?.first)
         item.failSave = true
-        let failed = await store.setAccess(.all, for: current)
+        let failed = await server.setAccess(.all, for: current)
         XCTAssertFalse(failed)
         item.failSave = false
-        let reopened = await store.setAccess(.selected(["fixture_read"]), for: current)
+        let reopened = await server.setAccess(.selected(["fixture_read"]), for: current)
         XCTAssertTrue(reopened)
         try await restricted.waitForClose()
         let selected = try await LoopbackClient.connect(to: server)
@@ -393,7 +435,7 @@ extension AgentWorkloadTests {
         try await selected.authenticate(with: key)
         let list = try await selected.request("tools/list", params: modern)
         XCTAssertEqual((list["tools"] as? [Any])?.count, 1)
-        await store.remove(fingerprint: id)
+        await server.unpair(fingerprint: id)
         try await selected.waitForClose()
     }
 
@@ -427,7 +469,7 @@ extension AgentWorkloadTests {
     }
 
     func testLocalReadProfileRequiresReview() throws {
-        let definitions = try ToolCatalog.definitions(from: ServiceRegistry.includingWeather)
+        let definitions = try ToolCatalog(entries: ServiceRegistry.includingWeather).definitions
         let reads = definitions.filter { ClientAccess.readOnly.permits($0.localTool.name) }
         XCTAssertEqual(Set(reads.map { $0.localTool.name }), ClientAccess.localReads)
         for definition in reads {

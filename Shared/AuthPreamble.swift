@@ -56,11 +56,6 @@ enum AuthFrameParse<Frame: Equatable & Sendable>: Equatable, Sendable {
     /// read the bytes as MCP.
     case rejected
     case notThisFrame
-
-    var frame: Frame? {
-        if case .complete(let frame, _) = self { return frame }
-        return nil
-    }
 }
 
 struct AuthChallengeFrame: Equatable, Sendable {

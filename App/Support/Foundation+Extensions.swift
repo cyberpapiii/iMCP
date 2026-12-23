@@ -16,7 +16,7 @@ extension Date {
 extension ISO8601DateFormatter {
     /// Tries the common ISO 8601 variants in turn, then falls back to
     /// local-time parsing for strings that carry no timezone.
-    static func lenientDate(fromISO8601String dateString: String) -> Date? {
+    private static func lenientDate(fromISO8601String dateString: String) -> Date? {
         let formatter = ISO8601DateFormatter()
 
         let optionsToTry: [ISO8601DateFormatter.Options] = [
@@ -87,15 +87,16 @@ extension ISO8601DateFormatter {
     static func parsedLenientISO8601Date(
         fromISO8601String dateString: String
     ) -> (date: Date, isDateOnly: Bool)? {
-        let isDateOnly = isDateOnlyISO8601String(dateString)
-        guard let date = lenientDate(fromISO8601String: dateString) else {
-            return nil
-        }
+        guard let date = lenientDate(fromISO8601String: dateString) else { return nil }
+        let isDateOnly = dateString.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
         return (date, isDateOnly)
     }
+}
 
-    static func isDateOnlyISO8601String(_ dateString: String) -> Bool {
-        dateString.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
+extension UserDefaults {
+    /// `fallback` until a value is stored under `key`.
+    func bool(forKey key: String, default fallback: Bool) -> Bool {
+        object(forKey: key) == nil ? fallback : bool(forKey: key)
     }
 }
 
@@ -171,7 +172,6 @@ func withDeadline<T: Sendable>(
 }
 
 extension Data {
-    /// Lowercase, two digits per byte.
     var hexString: String { map { String(format: "%02x", $0) }.joined() }
 
     /// Nil unless `hexString` is whole bytes of hex digits.

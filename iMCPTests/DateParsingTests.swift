@@ -23,7 +23,7 @@ final class LenientDateOnlyTests: XCTestCase {
     func testAnOffsetAfterATimeIsStillNotReadAsLocalTime() {
         // No formatter accepts a minutes-only time with an offset; falling back
         // to local time would drop the offset and shift the instant.
-        XCTAssertNil(ISO8601DateFormatter.lenientDate(fromISO8601String: "2026-10-05T09:00-04:00"))
+        XCTAssertNil(ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: "2026-10-05T09:00-04:00"))
     }
 }
 

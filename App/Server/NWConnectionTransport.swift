@@ -61,8 +61,8 @@ actor NWConnectionTransport: Transport {
         self.messageContinuation = continuation
     }
 
-    // When Shortcuts is available the first frame determines which SDK
-    // handlers to register. The original frame stays in the bounded stream.
+    // When a service that runs tasks is on, the first frame determines which
+    // SDK handlers to register. The original frame stays in the bounded stream.
     private var preconnected = false
     private var negotiation: AsyncStream<Bool>.Continuation?
 

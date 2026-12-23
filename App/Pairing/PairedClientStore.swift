@@ -22,7 +22,7 @@ final class PairedClientStore: ObservableObject {
     private let storage: PairedClientStorage
 
     /// Newest first. nil when the store could not be read. Empty until the
-    /// first read lands. A cache for the views only: `contains` still asks
+    /// first read lands. A cache for the views only: `pairedList` still asks
     /// `storage` every time.
     @Published private(set) var clients: [PairedClient]? = []
     private var reloadsStarted = 0
@@ -49,14 +49,6 @@ final class PairedClientStore: ObservableObject {
         clients = loaded?.sorted { $0.addedAt > $1.addedAt }
     }
 
-    /// False, too, when the list could not be read within `deadline`.
-    nonisolated func contains(
-        fingerprint: String,
-        within deadline: Duration = KeychainItemQueue.promptDeadline
-    ) async -> Bool {
-        await storage.contains(fingerprint: fingerprint, within: deadline)
-    }
-
     /// Returns once the client is saved, or could not be. The list the views
     /// read, and then `pairingOutcomes`, follow once it is reloaded, so a
     /// caller does not wait on that second read.
@@ -79,29 +71,34 @@ final class PairedClientStore: ObservableObject {
         }
     }
 
-    var choices: () -> [ToolChoice] = { [] }
-    var invalidate: (@Sendable (String?) async -> Void)?
-
+    /// nil when the list could not be read within `deadline`.
     nonisolated func pairedList(within deadline: Duration) async -> [PairedClient]? {
         await storage.all(within: deadline)
     }
 
-    func setAccess(_ access: ClientAccess, for client: PairedClient) async -> Bool {
+    /// Closes the connections open under one key, or under every key for nil.
+    typealias Revoke = @Sendable (_ fingerprint: String?) async -> Void
+
+    // Taking access away is saved first, so a client whose connection is then
+    // closed cannot reconnect to what it had. `ServerNetworkManager` supplies
+    // `revoke`; change access through it.
+
+    func setAccess(_ access: ClientAccess, for client: PairedClient, revoke: Revoke) async -> Bool {
         let saved = await storage.setAccess(access, for: client)
-        if saved { await invalidate?(client.fingerprint) }
+        if saved { await revoke(client.fingerprint) }
         await reload()
         return saved
     }
 
-    func remove(fingerprint: String) async {
+    func remove(fingerprint: String, revoke: Revoke) async {
         await storage.remove(fingerprint: fingerprint)
-        await invalidate?(fingerprint)
+        await revoke(fingerprint)
         await reload()
     }
 
-    func reset() async {
+    func reset(revoke: Revoke) async {
         await storage.reset()
-        await invalidate?(nil)
+        await revoke(nil)
         await reload()
     }
 }

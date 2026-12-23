@@ -1,3 +1,5 @@
+/// A service's identity in the switches, the tool gate, and the UI, and its
+/// display name.
 enum ServiceKind: String {
     case browserHistory = "Browser History"
     case calendar = "Calendar"
@@ -26,17 +28,7 @@ struct ServiceEntry {
     let defaultEnabled: Bool
 
     var name: String { kind.rawValue }
-    var id: String { Self.id(of: service) }
-
-    /// The one place a service's ID is derived. Nothing persists it; it only
-    /// has to agree between the toggles and the tool gate.
-    static func id(of service: any Service) -> String {
-        id(of: type(of: service))
-    }
-
-    static func id(of type: any Service.Type) -> String {
-        String(describing: type)
-    }
+    var id: ServiceKind { kind }
 }
 
 /// Join only an outstanding prompt. Grants may change between calls.

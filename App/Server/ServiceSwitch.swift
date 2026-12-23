@@ -12,7 +12,7 @@ struct ServiceSwitch: Identifiable {
         self.writeEnabled = setEnabled
     }
 
-    var id: String { entry.id }
+    var id: ServiceKind { entry.id }
     var name: String { entry.name }
     var permission: ServicePermission { entry.service.permission }
 
@@ -51,9 +51,5 @@ struct ServiceSwitch: Identifiable {
             )
             return AccessRequest(succeeded: false, isActivated: await isActivated)
         }
-    }
-
-    static func fullDiskAccessNames(from switches: [ServiceSwitch]) -> [String] {
-        switches.filter(\.permission.requiresFullDiskAccess).map(\.name)
     }
 }

@@ -219,7 +219,7 @@ final class CaptureService: Service {
             defer { try? FileManager.default.removeItem(at: tempURL) }
             try await RecordingCompletion.record(url: tempURL, settings: quality.recorderSettings, duration: duration)
             try Task.checkCancellation()
-            return ToolResult.binary(mimeType: format.mimeType, data: try Data(contentsOf: tempURL))
+            return ToolResult.audio(mimeType: format.mimeType, try Data(contentsOf: tempURL))
         }.preceded { try await self.requestPermission(for: .audio) }
 
         Tool(
@@ -344,7 +344,7 @@ final class CaptureService: Service {
                 guard let imageData = format.encode(image) else {
                     throw ToolFailure("Failed to create \(format.rawValue.uppercased()) data")
                 }
-                return ToolResult.binary(mimeType: format.mimeType, data: imageData)
+                return ToolResult.image(format, imageData)
             }
         }.preceded { try await self.requestScreenRecordingPermission() }
     }
@@ -489,7 +489,7 @@ private final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegat
             completion(.failure(ToolFailure("Failed to convert to \(format.rawValue.uppercased())")))
             return
         }
-        completion(.success(ToolResult.binary(mimeType: format.mimeType, data: encoded)))
+        completion(.success(ToolResult.image(format, encoded)))
     }
 }
 

@@ -29,9 +29,9 @@ final class SettingsModelsTests: XCTestCase {
             addedAt: Date(timeIntervalSince1970: 0)
         )
         XCTAssertEqual(
-            UnpairRequest.clients([client]),
+            UnpairRequest.client(client),
             UnpairRequest(
-                fingerprints: ["abc123"],
+                fingerprint: "abc123",
                 title: "Unpair Client?",
                 message: "Example Agent will have to ask for approval again before it can connect.",
                 confirmLabel: "Unpair"
@@ -39,25 +39,10 @@ final class SettingsModelsTests: XCTestCase {
         )
     }
 
-    func testUnpairingSeveralClientsCountsThem() {
-        let clients = ["a", "b"].map {
-            PairedClient(fingerprint: $0, label: "Agent \($0)", addedAt: Date(timeIntervalSince1970: 0))
-        }
-        let request = UnpairRequest.clients(clients)
-        XCTAssertEqual(request?.fingerprints, ["a", "b"])
-        XCTAssertEqual(request?.title, "Unpair 2 Clients?")
-        XCTAssertEqual(request?.message, "They will have to ask for approval again before they can connect.")
-        XCTAssertEqual(request?.confirmLabel, "Unpair")
-    }
-
-    func testUnpairingNothingAsksNothing() {
-        XCTAssertNil(UnpairRequest.clients([]))
-    }
-
     func testUnpairingAnUnnamedClientStillReadsAsASentence() {
         let client = PairedClient(fingerprint: "abc123", label: "", addedAt: Date(timeIntervalSince1970: 0))
         XCTAssertEqual(
-            UnpairRequest.clients([client])?.message,
+            UnpairRequest.client(client).message,
             "This client will have to ask for approval again before it can connect."
         )
     }

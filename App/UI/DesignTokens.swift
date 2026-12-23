@@ -36,7 +36,6 @@ enum DesignTokens {
     enum Opacity {
         /// Content that is being replaced: still readable, plainly not final.
         static let working: Double = 0.5
-        /// A row under the pointer.
         static let hover: Double = 0.08
         /// The fill behind text to copy.
         static let well: Double = 0.12
@@ -170,26 +169,6 @@ enum DesignTokens {
 
         /// How far an arriving view travels.
         static let revealDistance: CGFloat = 6
-    }
-}
-
-/// iMCP's state in a dot and a word. The menu's header and the top of
-/// Settings both show it, so they always agree.
-struct ServerStateBadge: Equatable {
-    var word: String
-    var color: Color
-
-    init(isServerEnabled: Bool, level: StatusSummary.Level) {
-        guard isServerEnabled else {
-            word = "Off"
-            color = Color.secondary.opacity(0.6)
-            return
-        }
-        switch level {
-        case .ok: word = "Running"
-        case .attention, .problem: word = "Needs attention"
-        }
-        color = level.color
     }
 }
 
@@ -440,7 +419,6 @@ private struct RevealEffect: ViewModifier {
     }
 }
 
-/// The grey line under a control that says what it does.
 /// The app's icon at a given size, drawn by AppKit at that size. Stretching
 /// the image with `resizable()` scales a single bitmap, which comes out
 /// soft or pixelated; this draws the icon fresh for the size and the
@@ -519,7 +497,8 @@ struct ExternalLinkRow: View {
     }
 }
 
-struct SettingsCaption: View {
+/// The grey line under a control that says what it does.
+struct Caption: View {
     let text: String
 
     init(_ text: String) {

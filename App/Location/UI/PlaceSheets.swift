@@ -22,10 +22,7 @@ private struct PlaceSheetFrame<Content: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
             Text(title)
                 .font(DesignTokens.Typography.sheetTitle)
-            Text(caption)
-                .font(DesignTokens.Typography.detail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Caption(caption)
             content
             if let error {
                 Label(error, systemImage: StatusSummary.Level.attention.symbolName)

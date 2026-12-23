@@ -16,7 +16,7 @@ struct ExecutionBudget {
         default: limit = 32
         }
         guard active < 64, clients[id, default: 0] < 8, services[kind, default: 0] < limit else {
-            throw Busy()
+            throw ToolBusy()
         }
         clients[id, default: 0] += 1
         services[kind, default: 0] += 1
@@ -28,11 +28,5 @@ struct ExecutionBudget {
         clients[id]? -= 1
         if clients[id] == 0 { clients[id] = nil }
         services[kind]? -= 1
-    }
-
-    struct Busy: ClientFacingError {
-        var errorDescription: String? {
-            "iMCP is busy. This call did not start. Retry after an outstanding call finishes."
-        }
     }
 }

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @ObservedObject var appStatus: AppStatusModel
     let iCloud: ICloudSession
     let pairedClients: PairedClientStore
+    let toolChoices: @MainActor () -> [ToolChoice]
     let locationData: LocationDataLifecycle
     let showConnectClient: @MainActor () -> Void
     let showLocationWindow: @MainActor () -> Void
@@ -94,12 +95,13 @@ struct SettingsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 if visible.contains(.overview) {
-                    sidebarRow(.overview) {
+                    sidebarRow(.overview) { isSelected in
                         ServerSidebarRow(
                             state: ServerStateBadge(
                                 isServerEnabled: serverController.isServerEnabled,
                                 level: appStatus.status.overall.level
-                            )
+                            ),
+                            isSelected: isSelected
                         )
                     }
                 }
@@ -109,10 +111,10 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                             ForEach(panes) { pane in
                                 let page = pane.page
-                                sidebarRow(pane) {
+                                sidebarRow(pane) { isSelected in
                                     HStack(spacing: DesignTokens.Spacing.md) {
                                         SettingsIcon(systemName: page.systemImage, color: page.color)
-                                        SidebarTitle(text: page.title)
+                                        SidebarTitle(text: page.title, isSelected: isSelected)
                                     }
                                 }
                             }
@@ -145,13 +147,12 @@ struct SettingsView: View {
         return .handled
     }
 
-    private func sidebarRow(_ pane: SettingsPane, @ViewBuilder label: () -> some View) -> some View {
+    private func sidebarRow(_ pane: SettingsPane, @ViewBuilder label: (_ isSelected: Bool) -> some View) -> some View {
         let isSelected = selection == pane
         return Button {
             selection = pane
         } label: {
-            label()
-                .environment(\.isSettingsRowSelected, isSelected)
+            label(isSelected)
                 .frame(maxWidth: .infinity, minHeight: DesignTokens.Size.settingsSidebarRow, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Spacing.sm)
                 .background(
@@ -184,7 +185,12 @@ struct SettingsView: View {
                 guidance: guidance
             )
         case .clients:
-            ClientsSettingsView(pairedClientStore: pairedClients, showConnectClient: showConnectClient)
+            ClientsSettingsView(
+                pairedClientStore: pairedClients,
+                server: serverController.networkManager,
+                toolChoices: toolChoices,
+                showConnectClient: showConnectClient
+            )
         case .location:
             Form {
                 Section {
@@ -200,7 +206,10 @@ struct SettingsView: View {
                             .glassButtonStyle()
                     }
                 }
-                LocationSettingsSections(locationEnabled: serverController.isLocationEnabled, lifecycle: locationData)
+                LocationSettingsSections(
+                    locationEnabled: serverController.enabledServices.contains(.location),
+                    lifecycle: locationData
+                )
             }
             .formStyle(.grouped)
         case .about:
@@ -212,12 +221,13 @@ struct SettingsView: View {
 /// The top of the sidebar: the app's icon, its name, and its state in a word.
 private struct ServerSidebarRow: View {
     let state: ServerStateBadge
+    let isSelected: Bool
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.md) {
             AppIconImage(size: DesignTokens.Size.settingsServerIcon)
             VStack(alignment: .leading, spacing: 0) {
-                SidebarTitle(text: "iMCP")
+                SidebarTitle(text: "iMCP", isSelected: isSelected)
                 Text(state.word)
                     .font(DesignTokens.Typography.detail)
                     .foregroundStyle(.secondary)
@@ -234,16 +244,12 @@ private struct ServerSidebarRow: View {
 /// name: the line under it stays as it is.
 private struct SidebarTitle: View {
     let text: String
-    @Environment(\.isSettingsRowSelected) private var isSelected
+    let isSelected: Bool
 
     var body: some View {
         Text(text)
             .fontWeight(isSelected ? .semibold : .regular)
     }
-}
-
-extension EnvironmentValues {
-    @Entry var isSettingsRowSelected = false
 }
 
 /// A card with nothing in it yet: what would be here, and how it gets here.
@@ -289,21 +295,11 @@ struct OverviewSettingsView: View {
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                         Text("iMCP")
                             .font(.headline)
-                        HStack(spacing: DesignTokens.Spacing.sm) {
-                            Circle()
-                                .fill(state.color)
-                                .frame(width: DesignTokens.Size.statusDot, height: DesignTokens.Size.statusDot)
-                            Text(state.word)
-                                .foregroundStyle(.secondary)
-                                .contentTransition(.opacity)
-                        }
+                        ServerStateLabel(state: state)
                     }
                     .accessibilityElement(children: .combine)
                     Spacer()
-                    Toggle(ContentView.masterSwitchLabel, isOn: $serverController.isServerEnabled)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .help(ContentView.masterSwitchLabel)
+                    MasterSwitch(serverController: serverController)
                 }
                 .padding(.vertical, DesignTokens.Spacing.xs)
                 .motion(.quick, value: state)
@@ -414,10 +410,10 @@ struct PermissionsSettingsView: View {
         // Each `isEnabled` is a read from storage, so the switches are read
         // once here and the rows are handed the answer. A row that read its
         // own would not be asked again when one flips in the menu.
-        let enabledIDs = serverController.enabledServiceIDs
+        let enabledServices = serverController.enabledServices
         let status = appStatus.status
         let serviceStatus = { (config: ServiceSwitch) in
-            enabledIDs.contains(config.id)
+            enabledServices.contains(config.id)
                 ? ServicePermissionStatus(granted: status.serviceAccess[config.id]) : .notEnabled
         }
         let fullDiskAccess = ServicePermissionStatus(granted: status.fullDiskAccessGranted)
@@ -440,8 +436,8 @@ struct PermissionsSettingsView: View {
                             title: "Full Disk Access",
                             status: fullDiskAccess
                         ) {
-                            PermissionDetail(
-                                text: FullDiskAccessStatus.explanation(
+                            Caption(
+                                FullDiskAccessStatus.explanation(
                                     requiredBy: status.fullDiskAccessNeededBy,
                                     needsOwner: fullDiskAccess.needsOwner
                                 )
@@ -502,7 +498,7 @@ private struct ICloudAccountRow: View {
 
     var body: some View {
         PermissionRow(systemName: "icloud.fill", color: .blue, title: "iCloud Account", status: status) {
-            PermissionDetail(text: report.summary.detail)
+            Caption(report.summary.detail)
             if let note = report.note {
                 StatusNote(level: .attention, text: note)
             }
@@ -534,13 +530,13 @@ private struct ServicePermissionRow: View {
 
     var body: some View {
         PermissionRow(
-            systemName: config.presentation.iconName,
-            color: config.presentation.color,
+            systemName: config.entry.kind.presentation.iconName,
+            color: config.entry.kind.presentation.color,
             title: config.name,
             status: status
         ) {
             if status.needsOwner, let detail = config.permission.settingsDetail {
-                PermissionDetail(text: detail)
+                Caption(detail)
                     .transition(.opacity)
             }
         } actions: {
@@ -579,17 +575,6 @@ private struct PermissionRow<Details: View, Actions: View>: View {
         }
         .padding(.vertical, DesignTokens.Spacing.xxs)
         .motion(.surface, value: status)
-    }
-}
-
-private struct PermissionDetail: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(DesignTokens.Typography.detail)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -713,7 +698,7 @@ struct AboutSettingsView: View {
                 ExternalLinkRow(title: "Report an Issue…", url: AppLinks.newIssue)
             } footer: {
                 if let copyright = Bundle.main.copyright {
-                    SettingsCaption(copyright)
+                    Caption(copyright)
                 }
             }
         }
@@ -723,6 +708,8 @@ struct AboutSettingsView: View {
 
 struct ClientsSettingsView: View {
     @ObservedObject var pairedClientStore: PairedClientStore
+    let server: ServerNetworkManager
+    let toolChoices: @MainActor () -> [ToolChoice]
     let showConnectClient: @MainActor () -> Void
     @State private var editing: PairedClient?
     @State private var draft: ClientAccess = .readOnly
@@ -764,7 +751,7 @@ struct ClientsSettingsView: View {
                     }
                 }
             } footer: {
-                SettingsCaption("Paired agents connect without asking.")
+                Caption("Paired agents connect without asking.")
             }
 
             Section {
@@ -789,10 +776,11 @@ struct ClientsSettingsView: View {
         .sheet(item: $editing) { client in
             VStack(alignment: .leading, spacing: 16) {
                 Text(client.label).font(.headline)
-                ClientAccessPicker(access: $draft, options: pairedClientStore.choices())
+                ClientAccessPicker(access: $draft, options: toolChoices())
                 Text("Saving disconnects this key so the new access applies on reconnect.").font(.callout)
                 if saveFailed {
-                    Text("Access could not be saved. Reopen the client and try again.").foregroundStyle(.red)
+                    Text("Access could not be saved. Reopen the client and try again.")
+                        .foregroundStyle(DesignTokens.StatusColor.problem)
                 }
                 HStack {
                     Spacer()
@@ -800,7 +788,7 @@ struct ClientsSettingsView: View {
                     Button("Save") {
                         saving = true
                         Task {
-                            if await pairedClientStore.setAccess(draft, for: client) {
+                            if await server.setAccess(draft, for: client) {
                                 editing = nil
                             } else {
                                 saveFailed = true
@@ -847,25 +835,23 @@ struct ClientsSettingsView: View {
                 editing = client
             }
             Button("Unpair…") {
-                unpairRequest = .clients([client])
+                unpairRequest = .client(client)
             }
             .glassButtonStyle()
         }
         .contextMenu {
             Button("Unpair", role: .destructive) {
-                unpairRequest = .clients([client])
+                unpairRequest = .client(client)
             }
         }
     }
 
     private func unpair(_ request: UnpairRequest) {
-        guard let fingerprints = request.fingerprints else {
-            Task { await pairedClientStore.reset() }
-            return
-        }
         Task {
-            for fingerprint in fingerprints {
-                await pairedClientStore.remove(fingerprint: fingerprint)
+            if let fingerprint = request.fingerprint {
+                await server.unpair(fingerprint: fingerprint)
+            } else {
+                await server.unpairAll()
             }
         }
     }

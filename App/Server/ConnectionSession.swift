@@ -10,18 +10,6 @@ enum AuthPreambleDiagnostics {
     static let noResponseGrace = "auth-preamble no-response-grace"
 }
 
-/// How long a connection may wait on the person before iMCP gives up on it.
-/// Setting up is bounded by `HandshakeDeadline`, which the CLI shares.
-enum PhaseDeadline {
-    /// How long one request stays on the approval prompt before it is
-    /// declined. A session waiting on the prompt is exempt from
-    /// `HandshakeDeadline.setup`, because a person can take longer than any
-    /// fixed setup time; this is what bounds it instead. The clock starts when the request reaches the
-    /// window, so a queued session waits at most this long for each request
-    /// ahead of it. `ConnectionApprovalPresenter` enforces it.
-    static let approvalPrompt: Duration = .seconds(120)
-}
-
 /// What a connection proved with its AUTH-RESPONSE.
 enum ConnectionAuth: Equatable {
     case none
@@ -71,7 +59,6 @@ struct ConnectionSession: Equatable {
 
     var isApproved: Bool { phase == .approved }
 
-    /// Neither approved nor parked on the person's answer.
     var isStalledSetup: Bool { phase == .settingUp }
 
     /// The initialize-time decision. A valid signature proves only that the
