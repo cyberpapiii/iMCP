@@ -76,7 +76,7 @@ struct MessageFrameScanner {
                 break
             }
 
-            if buffer.prefix(Self.heartbeatPrefix.count).elementsEqual(Self.heartbeatPrefix.prefix(buffer.count)) {
+            if buffer.starts(with: Self.heartbeatPrefix) {
                 let length = Self.heartbeatPrefix.count + MemoryLayout<UInt64>.size
                 guard buffer.count >= length else { break }
                 drop(length)

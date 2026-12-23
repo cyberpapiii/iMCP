@@ -65,9 +65,8 @@ final class MessageFrameScannerTests: XCTestCase {
 
     func testHeartbeatSplitInsideItsMagicIsDropped() {
         var scanner = MessageFrameScanner(maxMessageBytes: .max)
-        // Split inside the magic bytes: the scanner must know a heartbeat by
-        // its first bytes and wait for the rest. This one's timestamp holds a
-        // newline, so taken for message bytes it would end a message.
+        // This heartbeat's timestamp holds a newline, so taken for message
+        // bytes it would end a message.
         XCTAssertEqual(scanner.messages(in: Data(heartbeat.prefix(2))), [])
         XCTAssertEqual(scanner.messages(in: Data(heartbeat.dropFirst(2))), [])
         XCTAssertEqual(scanner.messages(in: message("{\"id\":1}") + newline), [message("{\"id\":1}")])

@@ -167,6 +167,7 @@ final class ServerNetworkManagerAuthTests: XCTestCase {
     /// unreadable, so the client is asked about. The lookup gives up before
     /// the setup deadline, which would otherwise close the session first.
     func testAPairedListThatDoesNotAnswerLeadsToThePrompt() async throws {
+        XCTAssertLessThan(HandshakeDeadline.pairedLookup, HandshakeDeadline.setup)
         let gate = DispatchSemaphore(value: 0)
         keychain.loadGate = gate
         defer {

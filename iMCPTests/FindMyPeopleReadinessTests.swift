@@ -136,6 +136,30 @@ final class FindMyPeopleReadinessTests: XCTestCase {
         XCTAssertFalse(isEnabled)
     }
 
+    func testPurgeDeletesTheIdentityWhenTheKeyCannotBeDeleted() async {
+        let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))
+        let readiness = FindMyPeopleReadiness(
+            storage: peopleKeyStorage(
+                database: InMemoryKeychainItem(Data(repeating: 3, count: 32), failDelete: true),
+                identity: identity
+            ),
+            peopleEnabled: true,
+            loadPeople: { _ in [] }
+        )
+
+        do {
+            try await LocationDataLifecycle.purge(
+                readiness: readiness,
+                deletePeopleHistory: {},
+                clearPreparedHandoff: {}
+            )
+            XCTFail("Expected the key deletion failure")
+        } catch {
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
+        }
+        XCTAssertNil(identity.data)
+    }
+
     /// "Clear Key Only" leaves the identity secret on purpose.
     func testClearingTheKeyAloneReportsAFailureAndKeepsTheIdentity() async throws {
         let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))

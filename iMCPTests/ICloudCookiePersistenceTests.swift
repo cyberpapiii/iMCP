@@ -116,6 +116,22 @@ final class ICloudCookiePersistenceTests: XCTestCase {
         XCTAssertNotNil(saved.storedAccount(asOf: later))
     }
 
+    func testWritesBeforeTheSessionIsReadKeepItsClientID() async throws {
+        let transport = ScriptedTransport()
+        let (storage, storedData) = storageInMemory()
+        var credentials = storedSession()
+        credentials.clientID = "stored-client-id"
+        await storage.save(credentials)
+        let client = ICloudAuthClient(transport: transport, storage: storage)
+
+        for value in ["first", "second"] {
+            transport.setCookies([appleCookie(value)], for: ICloudEndpoint.home)
+            let didWrite = await client.persistRotatedCookies()
+            XCTAssertTrue(didWrite)
+            XCTAssertEqual(try savedCredentials(storedData()).clientID, "stored-client-id")
+        }
+    }
+
     /// Saving a rotated jar is routine; ending a recovery episode is a
     /// decision about Apple's answer. Only the second may drop the markers.
     func testARotationWriteLeavesTheRecoveryMarkersAlone() async throws {

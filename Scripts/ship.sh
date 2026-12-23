@@ -110,7 +110,7 @@ require_command() {
   fi
 }
 
-for command in git gh xcodebuild swift; do
+for command in git gh jq xcodebuild swift; do
   require_command "${command}"
 done
 

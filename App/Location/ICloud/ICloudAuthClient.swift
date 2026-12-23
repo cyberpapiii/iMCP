@@ -1018,6 +1018,7 @@ actor ICloudAuthClient {
             return false
         }
         guard generation == authenticationGeneration else { return false }
+        if loadedClientID == nil, let saved { adoptClientID(from: saved) }
         guard let saved else {
             if disarmingPasswordGuard { loaded?.lastAutomaticReauthenticationAt = nil }
             return false

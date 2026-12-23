@@ -282,6 +282,7 @@ packages to chase those editor-only warnings.
   test bundle has no host: it compiles `CLI/` (except `main.swift`) and
   `Shared/` itself. Shared test doubles live in `iMCPTests/Support/`
   (`AsyncGate`, `Counter`, `EventLog`, `TestClock`, temporary defaults and directories,
+  `makeTemporaryDatabase` and `runSQL` (SQLite fixtures),
   `InMemoryKeychainItem` (the one Keychain double, with the failure knobs
   tests need, and the paired-client, iCloud, and Find My People storages
   built on it, `waitForLoads`, and `waitForSaves`), `CountLatch` (a test wait that fails

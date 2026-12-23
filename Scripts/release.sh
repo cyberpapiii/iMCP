@@ -56,7 +56,7 @@ Commands:
 Artifacts go to dist/ in the repository root, wherever this is run from.
 
 Environment:
-  VERSION           Required for bump, publish, push-tags, release, and upload
+  VERSION           Required for bump, package, publish, push-tags, release, and upload
   BUILD_NUMBER      Optional; used when bumping build number
   KEYCHAIN_PROFILE  Required for notarize
   RELEASE_REMOTE    Git remote for tags and releases (default: origin; upstream mattt/iMCP is refused)
@@ -342,8 +342,6 @@ export_app() {
 notarize() {
   require_app_bundle
   require_keychain_profile
-  ensure_dist_dir
-  echo "Zipping for notarization: ${NOTARY_ZIP}"
   build_zip "${APP_BUNDLE}" "${NOTARY_ZIP}"
   echo "Submitting to notarization"
   xcrun notarytool submit "${NOTARY_ZIP}" --wait --keychain-profile="${KEYCHAIN_PROFILE}"
