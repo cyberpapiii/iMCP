@@ -22,7 +22,7 @@ final class LocationWindowModelTests: XCTestCase {
         var samples: [LocationSample] = []
         for minutesAgo in stride(from: 60, through: 5, by: -10) {
             samples.append(
-                locationSample(timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60))
+                locationSample(accuracyMeters: 20, timestamp: now.addingTimeInterval(-Double(minutesAgo) * 60))
             )
         }
         _ = try await store.record(samples)
