@@ -15,11 +15,11 @@ enum WireContract {
         static let appBundleIdentifier = "com.cyberpapiii.iMCP"
     #endif
 
+    static let maxResponseBytes = 128 * 1024 * 1024
     /// The largest client-to-app JSON-RPC message, newline excluded. The app
     /// closes a connection that sends more; the CLI refuses such a message
     /// before sending it, so the session ends with a reason instead of the app
     /// dropping it mid-use.
-    static let maxResponseBytes = 128 * 1024 * 1024
     static let maxClientMessageBytes = 1_048_576
 
     static var maxClientMessageDescription: String {

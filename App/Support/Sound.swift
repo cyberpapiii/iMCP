@@ -1,5 +1,4 @@
-import AppKit
-
+/// The macOS alert sounds, by their `NSSound` names.
 enum Sound: String, Hashable, CaseIterable {
     static let `default`: Sound = .sosumi
 
@@ -17,13 +16,4 @@ enum Sound: String, Hashable, CaseIterable {
     case sosumi = "Sosumi"
     case submarine = "Submarine"
     case tink = "Tink"
-}
-
-extension NSSound {
-    static func play(_ sound: Sound) -> Bool {
-        guard let nsSound = NSSound(named: sound.rawValue) else {
-            return false
-        }
-        return nsSound.play()
-    }
 }

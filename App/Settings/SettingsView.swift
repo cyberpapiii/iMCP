@@ -95,12 +95,13 @@ struct SettingsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 if visible.contains(.overview) {
-                    sidebarRow(.overview) {
+                    sidebarRow(.overview) { isSelected in
                         ServerSidebarRow(
                             state: ServerStateBadge(
                                 isServerEnabled: serverController.isServerEnabled,
                                 level: appStatus.status.overall.level
-                            )
+                            ),
+                            isSelected: isSelected
                         )
                     }
                 }
@@ -110,10 +111,10 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                             ForEach(panes) { pane in
                                 let page = pane.page
-                                sidebarRow(pane) {
+                                sidebarRow(pane) { isSelected in
                                     HStack(spacing: DesignTokens.Spacing.md) {
                                         SettingsIcon(systemName: page.systemImage, color: page.color)
-                                        SidebarTitle(text: page.title)
+                                        SidebarTitle(text: page.title, isSelected: isSelected)
                                     }
                                 }
                             }
@@ -146,13 +147,12 @@ struct SettingsView: View {
         return .handled
     }
 
-    private func sidebarRow(_ pane: SettingsPane, @ViewBuilder label: () -> some View) -> some View {
+    private func sidebarRow(_ pane: SettingsPane, @ViewBuilder label: (_ isSelected: Bool) -> some View) -> some View {
         let isSelected = selection == pane
         return Button {
             selection = pane
         } label: {
-            label()
-                .environment(\.isSettingsRowSelected, isSelected)
+            label(isSelected)
                 .frame(maxWidth: .infinity, minHeight: DesignTokens.Size.settingsSidebarRow, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Spacing.sm)
                 .background(
@@ -221,12 +221,13 @@ struct SettingsView: View {
 /// The top of the sidebar: the app's icon, its name, and its state in a word.
 private struct ServerSidebarRow: View {
     let state: ServerStateBadge
+    let isSelected: Bool
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.md) {
             AppIconImage(size: DesignTokens.Size.settingsServerIcon)
             VStack(alignment: .leading, spacing: 0) {
-                SidebarTitle(text: "iMCP")
+                SidebarTitle(text: "iMCP", isSelected: isSelected)
                 Text(state.word)
                     .font(DesignTokens.Typography.detail)
                     .foregroundStyle(.secondary)
@@ -243,16 +244,12 @@ private struct ServerSidebarRow: View {
 /// name: the line under it stays as it is.
 private struct SidebarTitle: View {
     let text: String
-    @Environment(\.isSettingsRowSelected) private var isSelected
+    let isSelected: Bool
 
     var body: some View {
         Text(text)
             .fontWeight(isSelected ? .semibold : .regular)
     }
-}
-
-extension EnvironmentValues {
-    @Entry var isSettingsRowSelected = false
 }
 
 /// A card with nothing in it yet: what would be here, and how it gets here.
@@ -298,21 +295,11 @@ struct OverviewSettingsView: View {
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                         Text("iMCP")
                             .font(.headline)
-                        HStack(spacing: DesignTokens.Spacing.sm) {
-                            Circle()
-                                .fill(state.color)
-                                .frame(width: DesignTokens.Size.statusDot, height: DesignTokens.Size.statusDot)
-                            Text(state.word)
-                                .foregroundStyle(.secondary)
-                                .contentTransition(.opacity)
-                        }
+                        ServerStateLabel(state: state)
                     }
                     .accessibilityElement(children: .combine)
                     Spacer()
-                    Toggle(ContentView.masterSwitchLabel, isOn: $serverController.isServerEnabled)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .help(ContentView.masterSwitchLabel)
+                    MasterSwitch(serverController: serverController)
                 }
                 .padding(.vertical, DesignTokens.Spacing.xs)
                 .motion(.quick, value: state)
@@ -449,8 +436,8 @@ struct PermissionsSettingsView: View {
                             title: "Full Disk Access",
                             status: fullDiskAccess
                         ) {
-                            PermissionDetail(
-                                text: FullDiskAccessStatus.explanation(
+                            Caption(
+                                FullDiskAccessStatus.explanation(
                                     requiredBy: status.fullDiskAccessNeededBy,
                                     needsOwner: fullDiskAccess.needsOwner
                                 )
@@ -511,7 +498,7 @@ private struct ICloudAccountRow: View {
 
     var body: some View {
         PermissionRow(systemName: "icloud.fill", color: .blue, title: "iCloud Account", status: status) {
-            PermissionDetail(text: report.summary.detail)
+            Caption(report.summary.detail)
             if let note = report.note {
                 StatusNote(level: .attention, text: note)
             }
@@ -549,7 +536,7 @@ private struct ServicePermissionRow: View {
             status: status
         ) {
             if status.needsOwner, let detail = config.permission.settingsDetail {
-                PermissionDetail(text: detail)
+                Caption(detail)
                     .transition(.opacity)
             }
         } actions: {
@@ -588,17 +575,6 @@ private struct PermissionRow<Details: View, Actions: View>: View {
         }
         .padding(.vertical, DesignTokens.Spacing.xxs)
         .motion(.surface, value: status)
-    }
-}
-
-private struct PermissionDetail: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(DesignTokens.Typography.detail)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -722,7 +698,7 @@ struct AboutSettingsView: View {
                 ExternalLinkRow(title: "Report an Issue…", url: AppLinks.newIssue)
             } footer: {
                 if let copyright = Bundle.main.copyright {
-                    SettingsCaption(copyright)
+                    Caption(copyright)
                 }
             }
         }
@@ -775,7 +751,7 @@ struct ClientsSettingsView: View {
                     }
                 }
             } footer: {
-                SettingsCaption("Paired agents connect without asking.")
+                Caption("Paired agents connect without asking.")
             }
 
             Section {
@@ -803,7 +779,8 @@ struct ClientsSettingsView: View {
                 ClientAccessPicker(access: $draft, options: toolChoices())
                 Text("Saving disconnects this key so the new access applies on reconnect.").font(.callout)
                 if saveFailed {
-                    Text("Access could not be saved. Reopen the client and try again.").foregroundStyle(.red)
+                    Text("Access could not be saved. Reopen the client and try again.")
+                        .foregroundStyle(DesignTokens.StatusColor.problem)
                 }
                 HStack {
                     Spacer()

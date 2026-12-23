@@ -123,7 +123,7 @@ enum ServicePermissionStatus: Equatable {
     case notGranted
     case notEnabled
 
-    /// Whether a permission is granted. Nil is still checking.
+    /// Nil is still checking.
     init(granted: Bool?) {
         switch granted {
         case nil: self = .checking

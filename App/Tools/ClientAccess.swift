@@ -1,6 +1,6 @@
 import Foundation
 
-enum ClientAccess: Codable, Equatable, Sendable {
+enum ClientAccess: Codable, Hashable, Sendable {
     case all
     case readOnly
     case selected(Set<String>)

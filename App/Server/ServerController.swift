@@ -42,8 +42,10 @@ final class ServerController: ObservableObject {
         self.networkManager = networkManager
         self.entries = entries
         self.defaults = defaults
-        isServerEnabled =
-            defaults.object(forKey: PreferenceKey.serverEnabled) as? Bool ?? PreferenceKey.serverEnabledDefault
+        isServerEnabled = defaults.bool(
+            forKey: PreferenceKey.serverEnabled,
+            default: PreferenceKey.serverEnabledDefault
+        )
         // The enabled services are in place before the listener can accept.
         applyServiceEnablement()
         applyServerEnabled()
@@ -67,12 +69,9 @@ final class ServerController: ObservableObject {
         let defaultValue = entry.defaultEnabled
         let defaults = defaults
         return (
-            get: {
-                Self.storedEnabledValue(in: defaults, forKey: key, default: defaultValue)
-            },
+            get: { defaults.bool(forKey: key, default: defaultValue) },
             set: { [weak self] newValue in
-                guard newValue != Self.storedEnabledValue(in: defaults, forKey: key, default: defaultValue)
-                else { return }
+                guard newValue != defaults.bool(forKey: key, default: defaultValue) else { return }
                 // Write before notifying, so a view that re-reads as soon as
                 // it is told sees the new value.
                 defaults.set(newValue, forKey: key)
@@ -80,17 +79,6 @@ final class ServerController: ObservableObject {
                 self?.applyServiceEnablement()
             }
         )
-    }
-
-    private static func storedEnabledValue(
-        in defaults: UserDefaults,
-        forKey key: String,
-        default defaultValue: Bool
-    ) -> Bool {
-        if defaults.object(forKey: key) == nil {
-            return defaultValue
-        }
-        return defaults.bool(forKey: key)
     }
 
     private func applyServerEnabled() {

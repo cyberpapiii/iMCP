@@ -161,7 +161,7 @@ struct ConnectClientView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xl) {
                 section("Server command") {
-                    note(
+                    Caption(
                         "Any MCP client that can launch a local command can use iMCP. Point it at this executable."
                     )
                     snippetBox(serverPath, label: "command")
@@ -175,7 +175,7 @@ struct ConnectClientView: View {
                     }
                     .labelsHidden()
                     if let hint = ConnectClientSnippets.hint(for: client) {
-                        note(hint)
+                        Caption(hint)
                             .transition(.reveal(.quick))
                     }
                     snippetBox(
@@ -186,7 +186,7 @@ struct ConnectClientView: View {
                 .motion(.quick, value: client)
 
                 section("Approval and pairing") {
-                    note(
+                    Caption(
                         "The first time a client connects, iMCP asks you to approve it. Tick "
                             + "\"Always allow this client\" in that dialog and it never asks again. "
                             + "To skip the dialog entirely, give the client a one-time code."
@@ -286,13 +286,6 @@ struct ConnectClientView: View {
                 .font(.headline)
             content()
         }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(DesignTokens.Typography.detail)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Machine text to copy: monospaced, selectable, with its own Copy button.

@@ -118,7 +118,6 @@ struct AppStatus: Equatable {
         var summary: StatusSummary
         var destination: StatusDestination
         var id: Subject { subject }
-        var hint: String { destination.hint }
     }
 
     /// The rows that apply now, in the order they are listed: the server

@@ -12,9 +12,9 @@ struct WindowActivation: Sendable {
     static let inert = WindowActivation {}
 
     @MainActor
-    func bringToFront(_ window: NSWindow?) {
+    func bringToFront(_ window: NSWindow) {
         activateApp()
-        window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -35,7 +35,6 @@ final class SingleWindowPresenter<Controller: NSWindowController> {
         let shown = controller ?? make()
         controller = shown
         activation.activateApp()
-        // Makes the window key and orders it front.
         shown.showWindow(nil)
     }
 

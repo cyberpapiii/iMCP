@@ -91,8 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isMenuBarExtraInserted = AppDelegate.menuBarExtraPreference()
 
     static func menuBarExtraPreference() -> Bool {
-        UserDefaults.standard.object(forKey: PreferenceKey.showMenuBarExtra) as? Bool
-            ?? PreferenceKey.showMenuBarExtraDefault
+        UserDefaults.standard.bool(
+            forKey: PreferenceKey.showMenuBarExtra,
+            default: PreferenceKey.showMenuBarExtraDefault
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

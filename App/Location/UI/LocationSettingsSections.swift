@@ -252,7 +252,7 @@ private struct LocationHistorySection: View {
                 }
             }
         } footer: {
-            SettingsCaption(
+            Caption(
                 "iMCP records enabled device and Find My People positions while it runs, on this Mac only. Apple keeps no history of its own."
             )
         }

@@ -14,26 +14,11 @@ struct ClientAccessPicker: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Picker(
                             "Access",
-                            selection: Binding(
-                                get: {
-                                    switch access {
-                                    case .all: return 0
-                                    case .readOnly: return 1
-                                    case .selected: return 2
-                                    }
-                                },
-                                set: { mode in
-                                    switch mode {
-                                    case 0: access = .all
-                                    case 1: access = .readOnly
-                                    default: access = .selected([])
-                                    }
-                                }
-                            )
+                            selection: Binding(get: { custom ? .selected([]) : access }, set: { access = $0 })
                         ) {
-                            Text("All enabled").tag(0)
-                            Text("Local reads").tag(1)
-                            Text("Selected").tag(2)
+                            Text("All enabled").tag(ClientAccess.all)
+                            Text("Local reads").tag(ClientAccess.readOnly)
+                            Text("Selected").tag(ClientAccess.selected([]))
                         }.pickerStyle(.segmented)
                         Text(
                             "All enabled includes future tools. Local reads can expose private data. Disabled services remain off. Clients sharing a key share access."
@@ -51,7 +36,7 @@ struct ClientAccessPicker: View {
                                 )
                             ) {
                                 VStack(alignment: .leading) {
-                                    Text(option.name).font(.system(.body, design: .monospaced))
+                                    Text(option.name).font(DesignTokens.Typography.snippet)
                                     Text(option.detail + (option.enabled ? "" : " · Service off")).font(.caption)
                                 }
                             }.toggleStyle(.checkbox).disabled(!custom)

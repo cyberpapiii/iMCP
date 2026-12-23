@@ -77,8 +77,9 @@ enum ICloudStatusCommandLine {
         return lines.joined(separator: "\n")
     }
 
-    /// The fields the lines above describe. Every other field of the record
-    /// is listed on its own line, so a recovery flag added to
+    /// The fields the lines above describe, and the account's name, country,
+    /// and web tokens, which the report leaves out. Every other field of the
+    /// record is listed on its own line, so a recovery flag added to
     /// `ICloudCredentials` shows up in the report without being added here.
     private static let describedFields: Set<String> = [
         "accountName", "accountCountry", "sessionToken", "trustToken", "webAuthToken", "webAuthUser",

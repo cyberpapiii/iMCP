@@ -17,7 +17,7 @@ final class UtilitiesService: Service {
                 openWorldHint: false
             )
         ) { arguments in
-            NSSound.play(try Self.sound(arguments))
+            NSSound(named: try Self.sound(arguments).rawValue)?.play() ?? false
         }
     }
 }
