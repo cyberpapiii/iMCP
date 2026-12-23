@@ -1,7 +1,6 @@
 import CoreLocation
 import Foundation
 import SQLite3
-import SRP
 import XCTest
 
 @testable import iMCP
@@ -30,15 +29,10 @@ final class LocationHistoryStoreTests: XCTestCase {
         longitude: Double = -73.9,
         secondsFromNow: TimeInterval
     ) -> LocationSample {
-        LocationSample(
+        locationSample(
             deviceID: device,
-            deviceName: "Rob's iPhone",
-            personName: "Rob",
-            isMe: true,
             latitude: latitude,
             longitude: longitude,
-            accuracyMeters: 10,
-            positionType: "GPS",
             timestamp: Date(timeIntervalSince1970: 1_700_000_000 + secondsFromNow)
         )
     }
@@ -108,12 +102,10 @@ final class LocationHistoryStoreTests: XCTestCase {
 
     func testRecordingTheSameFixRefreshesMutableDisplayNames() async throws {
         let original = sample(secondsFromNow: 0)
-        let renamed = LocationSample(
-            provider: original.provider,
+        let renamed = locationSample(
             deviceID: original.deviceID,
-            deviceName: "Rob's New iPhone",
-            personName: "Robert",
-            isMe: original.isMe,
+            deviceName: "Casey's New iPhone",
+            personName: "Cass",
             latitude: 0,
             longitude: 0,
             accuracyMeters: nil,
@@ -134,8 +126,8 @@ final class LocationHistoryStoreTests: XCTestCase {
             includePeople: false
         )
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].deviceName, "Rob's New iPhone")
-        XCTAssertEqual(rows[0].personName, "Robert")
+        XCTAssertEqual(rows[0].deviceName, "Casey's New iPhone")
+        XCTAssertEqual(rows[0].personName, "Cass")
         XCTAssertEqual(rows[0].latitude, original.latitude)
         XCTAssertEqual(rows[0].longitude, original.longitude)
     }
@@ -260,15 +252,7 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     func testAPlaceContainsAPointInsideItsRadius() {
-        let place = NamedPlace(
-            id: "1",
-            name: "Home",
-            latitude: 40.7,
-            longitude: -73.9,
-            radiusMeters: 150,
-            source: "manual",
-            createdAt: Date(timeIntervalSince1970: 0)
-        )
+        let place = namedPlace("Home", at: (latitude: 40.7, longitude: -73.9), radiusMeters: 150)
         XCTAssertTrue(place.contains(latitude: 40.7001, longitude: -73.9001))
         XCTAssertFalse(place.contains(latitude: 40.75, longitude: -73.9))
     }
@@ -279,28 +263,12 @@ final class LocationHistoryStoreTests: XCTestCase {
             url: directory.appendingPathComponent("pruned.sqlite"),
             now: { now }
         )
-        let old = LocationSample(
-            deviceID: "phone",
-            deviceName: "Rob's iPhone",
-            personName: "Rob",
-            isMe: true,
+        let old = locationSample(
             latitude: 40.7,
             longitude: -73.9,
-            accuracyMeters: 10,
-            positionType: "GPS",
             timestamp: now.addingTimeInterval(-(LocationPolicy.retention + 86_400))
         )
-        let kept = LocationSample(
-            deviceID: "phone",
-            deviceName: "Rob's iPhone",
-            personName: "Rob",
-            isMe: true,
-            latitude: 40.8,
-            longitude: -74.0,
-            accuracyMeters: 10,
-            positionType: "GPS",
-            timestamp: now.addingTimeInterval(-30 * 86_400)
-        )
+        let kept = locationSample(latitude: 40.8, longitude: -74.0, timestamp: now.addingTimeInterval(-30 * 86_400))
         _ = try await store.record([old, kept])
 
         let rows = try await store.samples(
@@ -317,80 +285,37 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     func testSamplingSkipsDevicesWithNoFixAndCreditsTheirOwner() {
-        let located = FindMyDevice(
+        let located = findMyDevice(
             id: "phone",
-            name: "Rob's iPhone",
-            model: "iPhone 16e",
-            deviceClass: "iPhone",
-            batteryLevel: 0.5,
-            batteryStatus: "NotCharging",
-            isThisDevice: false,
-            ownerID: nil,
-            canPlaySound: true,
-            location: FindMyFix(
-                latitude: 40.7,
-                longitude: -73.9,
-                horizontalAccuracy: 12,
-                timestamp: Date(timeIntervalSince1970: 1_700_000_000),
-                positionType: "GPS",
-                isOld: false
-            )
+            name: "Casey's iPhone",
+            location: findMyFix(timestamp: Date(timeIntervalSince1970: 1_700_000_000))
         )
-        let unlocated = FindMyDevice(
-            id: "buds",
-            name: "Rob's Beats",
-            model: nil,
-            deviceClass: nil,
-            batteryLevel: nil,
-            batteryStatus: nil,
-            isThisDevice: false,
-            ownerID: nil,
-            canPlaySound: false,
-            location: nil
-        )
+        let unlocated = findMyDevice(id: "buds", name: "Casey's Beats", deviceClass: nil)
         let snapshot = FindMySnapshot(
             devices: [located, unlocated],
             people: [
-                FindMyPerson(id: nil, name: "Rob", isMe: true, devices: [located, unlocated])
+                FindMyPerson(id: nil, name: "Casey", isMe: true, devices: [located, unlocated])
             ]
         )
 
         let samples = LocationSampler.samples(from: snapshot, chosen: nil)
         XCTAssertEqual(samples.count, 1)
         XCTAssertEqual(samples.first?.deviceID, "phone")
-        XCTAssertEqual(samples.first?.personName, "Rob")
+        XCTAssertEqual(samples.first?.personName, "Casey")
         XCTAssertEqual(samples.first?.isMe, true)
     }
 
     func testSamplingRecordsOnlyCurrentUsersIPhone() {
         let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
         func device(id: String, class deviceClass: String) -> FindMyDevice {
-            FindMyDevice(
-                id: id,
-                name: id,
-                model: deviceClass,
-                deviceClass: deviceClass,
-                batteryLevel: 0.5,
-                batteryStatus: "NotCharging",
-                isThisDevice: false,
-                ownerID: nil,
-                canPlaySound: true,
-                location: FindMyFix(
-                    latitude: 40.7,
-                    longitude: -73.9,
-                    horizontalAccuracy: 12,
-                    timestamp: timestamp,
-                    positionType: "GPS",
-                    isOld: false
-                )
-            )
+            findMyDevice(id: id, name: id, deviceClass: deviceClass, location: findMyFix(timestamp: timestamp))
         }
         let phone = device(id: "phone", class: "iPhone")
         let mac = device(id: "mac", class: "MacBookPro")
         let accessory = device(id: "buds", class: "Accessory")
         let snapshot = FindMySnapshot(
             devices: [phone, mac, accessory],
-            people: [FindMyPerson(id: nil, name: "Rob", isMe: true, devices: [phone, mac, accessory])]
+            people: [FindMyPerson(id: nil, name: "Casey", isMe: true, devices: [phone, mac, accessory])]
         )
 
         let samples = LocationSampler.samples(from: snapshot, chosen: nil)
@@ -403,25 +328,7 @@ final class LocationHistoryStoreTests: XCTestCase {
     /// choice, or a chosen phone the account no longer has, the latest wins.
     func testTheChosenIPhoneIsFollowedOverANewerOne() {
         func phone(_ id: String, seenAt seconds: TimeInterval) -> FindMyDevice {
-            FindMyDevice(
-                id: id,
-                name: id,
-                model: "iPhone",
-                deviceClass: "iPhone",
-                batteryLevel: 0.5,
-                batteryStatus: "NotCharging",
-                isThisDevice: false,
-                ownerID: nil,
-                canPlaySound: true,
-                location: FindMyFix(
-                    latitude: 40.7,
-                    longitude: -73.9,
-                    horizontalAccuracy: 12,
-                    timestamp: Date(timeIntervalSince1970: seconds),
-                    positionType: "GPS",
-                    isOld: false
-                )
-            )
+            findMyDevice(id: id, name: id, location: findMyFix(timestamp: Date(timeIntervalSince1970: seconds)))
         }
         let old = phone("old-phone", seenAt: 1_700_000_000)
         let new = phone("new-phone", seenAt: 1_700_000_600)
@@ -440,42 +347,15 @@ final class LocationHistoryStoreTests: XCTestCase {
 
     func testPeopleHistoryUsesStableIdentityGateAndFriendOnlyPurge() async throws {
         let timestamp = Date(timeIntervalSince1970: 1_700_000_123)
-        let first = LocationSample(
-            provider: LocationSampleProvider.people,
+        let first = friendSample(deviceID: "friend_first", latitude: 40.1, longitude: -73.1, timestamp: timestamp)
+        let renamed = friendSample(
             deviceID: "friend_first",
-            deviceName: "Find My People",
-            personName: "Alex",
-            isMe: false,
-            latitude: 40.1,
-            longitude: -73.1,
-            accuracyMeters: 8,
-            positionType: nil,
-            timestamp: timestamp
-        )
-        let renamed = LocationSample(
-            provider: LocationSampleProvider.people,
-            deviceID: "friend_first",
-            deviceName: "Find My People",
             personName: "Alexandra",
-            isMe: false,
             latitude: 40.2,
             longitude: -73.2,
-            accuracyMeters: 8,
-            positionType: nil,
             timestamp: timestamp.addingTimeInterval(60)
         )
-        let duplicateName = LocationSample(
-            provider: LocationSampleProvider.people,
-            deviceID: "friend_second",
-            deviceName: "Find My People",
-            personName: "Alex",
-            isMe: false,
-            latitude: 41,
-            longitude: -74,
-            accuracyMeters: 10,
-            positionType: nil,
-            timestamp: timestamp
-        )
+        let duplicateName = friendSample(deviceID: "friend_second", timestamp: timestamp)
         let web = sample(device: "phone", secondsFromNow: 123)
 
         let written = try await store.record([first, first, renamed, duplicateName, web])
@@ -547,7 +427,7 @@ final class LocationHistoryStoreTests: XCTestCase {
 
         // Several web devices are one logical person and must not be ambiguous.
         let webRows = try await store.samples(
-            person: "Rob",
+            person: "Casey",
             from: Date(timeIntervalSince1970: 0),
             to: Date(timeIntervalSince1970: 2_000_000_000),
             includePeople: true
@@ -555,23 +435,12 @@ final class LocationHistoryStoreTests: XCTestCase {
         XCTAssertEqual(webRows.count, 2)
 
         _ = try await store.record([
-            LocationSample(
-                provider: LocationSampleProvider.people,
-                deviceID: "friend_rob",
-                deviceName: "Find My People",
-                personName: "Rob",
-                isMe: false,
-                latitude: 41,
-                longitude: -74,
-                accuracyMeters: 5,
-                positionType: nil,
-                timestamp: time
-            )
+            friendSample(deviceID: "friend_casey", personName: "Casey", timestamp: time)
         ])
 
         do {
             _ = try await store.samples(
-                person: "Rob",
+                person: "Casey",
                 from: Date(timeIntervalSince1970: 0),
                 to: Date(timeIntervalSince1970: 2_000_000_000),
                 includePeople: true
@@ -581,8 +450,8 @@ final class LocationHistoryStoreTests: XCTestCase {
             XCTAssertEqual(
                 error,
                 .ambiguousPerson(
-                    "Rob",
-                    identifiers: ["find-my-web:rob", "friend_rob"]
+                    "Casey",
+                    identifiers: ["find-my-web:casey", "friend_casey"]
                 )
             )
         }
@@ -607,7 +476,7 @@ final class LocationHistoryStoreTests: XCTestCase {
                 created_at REAL NOT NULL
             );
             INSERT INTO samples VALUES
-                ('legacy-phone', 'Old iPhone', 'Rob', 1, 40.7, -73.9, 10, 'GPS', 1700000000);
+                ('legacy-phone', 'Old iPhone', 'Casey', 1, 40.7, -73.9, 10, 'GPS', 1700000000);
             """
         XCTAssertEqual(sqlite3_exec(db, legacySQL, nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
@@ -633,23 +502,13 @@ final class LocationHistoryStoreTests: XCTestCase {
     /// history cannot be recorded again, so a row must read the same to every
     /// version that opens it.
     func testRowsReachTheFileWithEveryColumnAsItHasAlwaysBeen() async throws {
-        let phone = FindMyDevice(
+        let phone = findMyDevice(
             id: "phone",
             name: "Sam's iPhone",
-            model: "iPhone",
-            deviceClass: "iPhone",
-            batteryLevel: nil,
-            batteryStatus: nil,
-            isThisDevice: false,
-            ownerID: nil,
-            canPlaySound: true,
-            location: FindMyFix(
+            location: findMyFix(
                 latitude: 40.5,
                 longitude: -73.25,
-                horizontalAccuracy: 12,
-                timestamp: Date(timeIntervalSince1970: 1_700_000_000),
-                positionType: "GPS",
-                isOld: false
+                timestamp: Date(timeIntervalSince1970: 1_700_000_000)
             )
         )
         let web = LocationSampler.samples(
@@ -827,13 +686,7 @@ final class LocationHistoryStoreTests: XCTestCase {
     /// sampler stopped while the toggle says on.
     @MainActor
     func testSamplingAppliesSwitchesInTheOrderTheyHappened() async {
-        final class Log: @unchecked Sendable {
-            private let lock = NSLock()
-            private var entries: [String] = []
-            func append(_ entry: String) { lock.withLock { entries.append(entry) } }
-            var all: [String] { lock.withLock { entries } }
-        }
-        let log = Log()
+        let log = EventLog()
         let stopGate = AsyncGate()
         let streams = Counter()
         let firstStart = expectation(description: "first start")
@@ -873,14 +726,7 @@ final class LocationHistoryStoreTests: XCTestCase {
         for _ in 0 ..< 4 {
             transport.fail("initClient", with: URLError(.notConnectedToInternet))
         }
-        return FindMyClient(
-            transport: transport,
-            account: try! ICloudAccount(
-                dsid: "1234",
-                webservices: ["findme": URL(string: "https://p1-fmipweb.icloud.com")!]
-            ),
-            clientID: "client-id"
-        )
+        return FindMyClient.testing(transport)
     }
 
     /// `LocationHealth` compares the last success with the caller's clock,
@@ -899,14 +745,7 @@ final class LocationHistoryStoreTests: XCTestCase {
         ]
         transport.stub("initClient", json: devices)
         transport.stub("refreshClient", json: devices)
-        let client = FindMyClient(
-            transport: transport,
-            account: try! ICloudAccount(
-                dsid: "1234",
-                webservices: ["findme": URL(string: "https://p1-fmipweb.icloud.com")!]
-            ),
-            clientID: "client-id"
-        )
+        let client = FindMyClient.testing(transport)
         let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { moment }, chosenPhone: { nil })
 
         await sampler.sampleOnce(webClient: client)
@@ -961,15 +800,8 @@ final class LocationHistoryStoreTests: XCTestCase {
         ]
         transport.stub("initClient", json: phoneList)
         for _ in 0 ..< 5 { transport.stub("refreshClient", json: phoneList) }
-        let client = FindMyClient(
-            transport: transport,
-            account: try! ICloudAccount(
-                dsid: "1234",
-                webservices: ["findme": URL(string: "https://p1-fmipweb.icloud.com")!]
-            ),
-            clientID: "client-id"
-        )
-        let clock = SamplerClock()
+        let client = FindMyClient.testing(transport)
+        let clock = TestClock(start: Date(timeIntervalSince1970: 1_700_000_000))
         let sampler = LocationSampler(store: store, peopleLoader: { [] }, now: { clock.now }, chosenPhone: { nil })
 
         await sampler.sampleOnce(webClient: client)
@@ -988,7 +820,7 @@ final class LocationHistoryStoreTests: XCTestCase {
             }
         )
 
-        clock.now = clock.now.addingTimeInterval(LocationSampler.phoneReuseSeconds)
+        clock.advance(by: LocationSampler.phoneReuseSeconds)
         await sampler.sampleOnce(webClient: client)
         XCTAssertEqual(transport.requests(matching: "fmipservice").count, 6)
         let status = await sampler.currentStatus()
@@ -996,36 +828,18 @@ final class LocationHistoryStoreTests: XCTestCase {
     }
 
     func testASamplingFailureIsRecordedWithoutTheSystemsOwnWords() async throws {
-        let account = try! ICloudAccount(
-            dsid: "1234",
-            webservices: ["findme": URL(string: "https://p1-fmipweb.icloud.com")!]
-        )
         let offline = ScriptedTransport()
         offline.fail("initClient", with: URLError(.notConnectedToInternet))
         let sampler = LocationSampler(store: store, peopleLoader: { [] }, chosenPhone: { nil })
-        await sampler.sampleOnce(
-            webClient: FindMyClient(transport: offline, account: account, clientID: "client-id")
-        )
+        await sampler.sampleOnce(webClient: .testing(offline))
         let unknown = await sampler.currentStatus().lastFailure
         XCTAssertEqual(unknown, "URLError")
 
         let rejected = ScriptedTransport()
         rejected.stub("initClient", status: 500)
-        await sampler.sampleOnce(
-            webClient: FindMyClient(transport: rejected, account: account, clientID: "client-id")
-        )
+        await sampler.sampleOnce(webClient: .testing(rejected))
         let facing = await sampler.currentStatus().lastFailure
         XCTAssertEqual(facing, "Find My rejected the request (HTTP 500).")
-    }
-}
-
-private final class SamplerClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = Date(timeIntervalSince1970: 1_700_000_000)
-
-    var now: Date {
-        get { lock.withLock { value } }
-        set { lock.withLock { value = newValue } }
     }
 }
 
@@ -1039,35 +853,22 @@ extension LocationHistoryStoreTests {
         XCTAssertEqual(NamedPlaceSource.findMyPeople, "find-my-people")
         XCTAssertEqual(LocationSubjectKey.friend(digest: Data([0xAB, 0x01])), "friend_ab01")
         XCTAssertTrue(LocationSubjectKey.isFriend("friend_ab01"))
-        XCTAssertFalse(LocationSubjectKey.isFriend("find-my-web:rob"))
+        XCTAssertFalse(LocationSubjectKey.isFriend("find-my-web:casey"))
     }
 
     func testDeviceRecordingIgnoresFriendsAndPrefersTheUsersOwnFix() async throws {
         let none = try await store.deviceRecording()
         XCTAssertNil(none)
-        let family = LocationSample(
+        let family = locationSample(
             deviceID: "family",
             deviceName: "Sam's iPhone",
             personName: "Sam",
             isMe: false,
             latitude: 40,
             longitude: -73,
-            accuracyMeters: 10,
-            positionType: nil,
             timestamp: Date(timeIntervalSince1970: 1_700_000_000 + 500)
         )
-        let friend = LocationSample(
-            provider: LocationSampleProvider.people,
-            deviceID: "friend_x",
-            deviceName: "Find My People",
-            personName: "Alex",
-            isMe: false,
-            latitude: 41,
-            longitude: -74,
-            accuracyMeters: 10,
-            positionType: nil,
-            timestamp: Date(timeIntervalSince1970: 1_700_000_000 - 500)
-        )
+        let friend = friendSample(deviceID: "friend_x", timestamp: Date(timeIntervalSince1970: 1_700_000_000 - 500))
         _ = try await store.record([sample(secondsFromNow: 0), sample(secondsFromNow: 100), family, friend])
 
         let read = try await store.deviceRecording()
@@ -1165,8 +966,7 @@ extension LocationHistoryStoreTests {
 
 final class NamedPlaceKindTests: XCTestCase {
     func testALabelIsStoredSeparatelyFromANotablePlaceAndCanBePromoted() async throws {
-        let directory = temporaryDirectoryURL()
-        let store = LocationHistoryStore(url: directory.appendingPathComponent("history.sqlite"))
+        let store = temporaryHistoryStore()
         try await store.setPlace(name: "Home", latitude: 40.7, longitude: -73.9, radiusMeters: 150, source: "manual")
         try await store.setPlace(
             name: "Corner Deli",

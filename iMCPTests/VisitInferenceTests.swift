@@ -18,15 +18,12 @@ final class VisitInferenceTests: XCTestCase {
         device: String = "phone"
     ) -> LocationSample {
         let point = point ?? home
-        return LocationSample(
+        return locationSample(
             deviceID: device,
-            deviceName: device == "phone" ? "Rob's iPhone" : "MacBook",
-            personName: "Rob",
-            isMe: true,
+            deviceName: device == "phone" ? "Casey's iPhone" : "MacBook",
             latitude: point.latitude,
             longitude: point.longitude,
             accuracyMeters: accuracy,
-            positionType: "Wifi",
             timestamp: base.addingTimeInterval(minutes * 60)
         )
     }
@@ -196,15 +193,7 @@ final class VisitInferenceTests: XCTestCase {
     // MARK: - Places and devices
 
     func testOnlyAUserNamedPlaceGivesAVisitAName() {
-        let homePlace = NamedPlace(
-            id: "home",
-            name: "Home",
-            latitude: home.latitude,
-            longitude: home.longitude,
-            radiusMeters: 150,
-            source: "manual",
-            createdAt: base
-        )
+        let homePlace = namedPlace("Home", at: home, radiusMeters: 150)
         let samples = stay(from: 0, to: 30) + stay(from: 40, to: 70, at: office)
         let result = timeline(samples, to: 71, now: 1_000, places: [homePlace])
 
@@ -255,16 +244,8 @@ final class VisitInferenceTests: XCTestCase {
 }
 
 extension VisitInferenceTests {
-    func testAnUnnamedStayNamesTheNearestPlaceWithinAKilometre() {
-        let officePlace = NamedPlace(
-            id: "1",
-            name: "Office",
-            latitude: office.latitude,
-            longitude: office.longitude,
-            radiusMeters: 100,
-            source: "manual",
-            createdAt: base
-        )
+    func testAnUnnamedStayNamesTheNearestPlaceWithinAKilometre() throws {
+        let officePlace = namedPlace("Office", at: office)
         // About 300 m from the office: named as nearby, not as the office.
         let nextDoor = (latitude: office.latitude + 0.0027, longitude: office.longitude)
         let timeline = VisitInference.timeline(
@@ -277,8 +258,7 @@ extension VisitInferenceTests {
         XCTAssertEqual(timeline.visits.count, 1)
         XCTAssertNil(timeline.visits[0].place)
         XCTAssertEqual(timeline.visits[0].match.nearest?.place.name, "Office")
-        let meters = try? XCTUnwrap(timeline.visits[0].match.nearest?.meters)
-        XCTAssertEqual(meters ?? 0, 300, accuracy: 15)
+        XCTAssertEqual(try XCTUnwrap(timeline.visits[0].match.nearest?.meters), 300, accuracy: 15)
 
         // Home is a kilometre and a half away: nothing nearby to mention.
         let far = VisitInference.timeline(
@@ -292,15 +272,7 @@ extension VisitInferenceTests {
     }
 
     func testAStayInsideAPlaceDoesNotAlsoListItAsNearby() {
-        let place = NamedPlace(
-            id: "1",
-            name: "Home",
-            latitude: home.latitude,
-            longitude: home.longitude,
-            radiusMeters: 150,
-            source: "manual",
-            createdAt: base
-        )
+        let place = namedPlace("Home", at: home, radiusMeters: 150)
         let timeline = VisitInference.timeline(
             deviceID: "phone",
             samples: stay(from: 0, to: 30),

@@ -13,11 +13,7 @@ final class FindMyPeopleBootstrapTests: XCTestCase {
 
     private func bootstrap(preparedState: InMemoryKeychainItem) -> FindMyPeopleBootstrap {
         FindMyPeopleBootstrap(
-            readiness: FindMyPeopleReadiness(
-                storage: peopleKeyStorage(),
-                peopleEnabled: false,
-                loadPeople: { _ in [] }
-            ),
+            readiness: peopleSwitchedOff(),
             keychain: FindMyPeopleBootstrap.Keychain(
                 preparedState: preparedState.calls,
                 installation: InMemoryKeychainItem().calls

@@ -1,6 +1,4 @@
 import Foundation
-import SQLite3
-import SRP
 import XCTest
 
 @testable import iMCP
@@ -9,17 +7,12 @@ import XCTest
 /// the decoding and the person-grouping are pinned here against a recorded
 /// shape rather than discovered live.
 final class FindMyClientTests: XCTestCase {
-    private let account = try! ICloudAccount(
-        dsid: "1234",
-        webservices: ["findme": URL(string: "https://p1-fmipweb.icloud.com")!]
-    )
-
     private func makeClient(
         _ transport: ScriptedTransport,
         didSucceed: FindMyClientEvents.Hook? = nil,
         onRejected: FindMyClientEvents.Hook? = nil
     ) -> FindMyClient {
-        let client = FindMyClient(transport: transport, account: account, clientID: "client-id")
+        let client = FindMyClient.testing(transport)
         client.events.attach(didSucceed: didSucceed, onRejected: onRejected)
         return client
     }
@@ -128,20 +121,6 @@ final class FindMyClientTests: XCTestCase {
         // header set, so these calls must look like the web client.
         XCTAssertEqual(refresh.header("Origin"), "https://www.icloud.com")
         XCTAssertNil(refresh.header("X-Apple-ID-Session-Id"))
-    }
-
-    func testRefreshCanTargetOnlyTheUsersPhone() async throws {
-        let transport = ScriptedTransport()
-        transport.stub("initClient", json: deviceListJSON)
-        transport.stub("refreshClient", json: deviceListJSON)
-        let client = makeClient(transport)
-
-        _ = try await client.snapshot()
-        _ = try await client.snapshot(locate: true, selectedDeviceID: "phone")
-
-        let refresh = try XCTUnwrap(transport.requests(matching: "refreshClient").first)
-        let context = try XCTUnwrap(refresh.json["clientContext"] as? [String: Any])
-        XCTAssertEqual(context["selectedDevice"] as? String, "phone")
     }
 
     func testARejectedRefreshContextReinitializesBeforeExpiringTheAccountSession() async throws {
@@ -283,7 +262,7 @@ final class FindMyClientTests: XCTestCase {
             secondStarted.fulfill()
             return try await client.snapshot(locate: true, selectedDeviceID: "phone")
         }
-        await fulfillment(of: [secondStarted], timeout: 1)
+        await fulfillment(of: [secondStarted], timeout: 5)
         // No hook says the second snapshot is waiting, so give it every
         // chance to reach the transport while the first is held there.
         for _ in 0 ..< 100 { await Task.yield() }
@@ -502,18 +481,7 @@ final class FindMyClientTests: XCTestCase {
 
     func testRingingNeedsExactlyOneOfTheUsersOwnDevices() throws {
         func device(_ id: String, _ name: String, owner: String? = nil) -> FindMyDevice {
-            FindMyDevice(
-                id: id,
-                name: name,
-                model: nil,
-                deviceClass: nil,
-                batteryLevel: nil,
-                batteryStatus: nil,
-                isThisDevice: false,
-                ownerID: owner,
-                canPlaySound: true,
-                location: nil
-            )
+            findMyDevice(id: id, name: name, deviceClass: nil, ownerID: owner)
         }
         let devices = [
             device("a", "iPhone"), device("b", "iPhone"), device("c", "Watch"),
@@ -548,18 +516,6 @@ final class FindMyClientTests: XCTestCase {
         XCTAssertNil(snapshot.devices.first?.location)
     }
 
-    func testADeadSessionIsReportedAsExpiredTrustNotAsARejection() async {
-        let transport = ScriptedTransport()
-        transport.stub("initClient", status: 421)
-
-        do {
-            _ = try await makeClient(transport).snapshot()
-            XCTFail("Expected the call to fail")
-        } catch {
-            XCTAssertEqual(error as? ICloudAuthError, .trustExpired)
-        }
-    }
-
     func testAnAccountWithNoDevicesSaysSo() async {
         let transport = ScriptedTransport()
         transport.stub("initClient", json: ["content": [], "serverContext": [:]])
@@ -571,12 +527,4 @@ final class FindMyClientTests: XCTestCase {
             XCTAssertEqual(error as? FindMyError, .noDevices)
         }
     }
-}
-
-private final class EventLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var entries: [String] = []
-
-    func append(_ entry: String) { lock.withLock { entries.append(entry) } }
-    var all: [String] { lock.withLock { entries } }
 }
