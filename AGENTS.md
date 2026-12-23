@@ -107,8 +107,8 @@ packages to chase those editor-only warnings.
   the composition root. `HostMode` decides once whether this process is the
   app or the test host, and the test host gets an inert dependency set (no
   listener, no services, no Keychain, no iCloud restore, no focus) instead of
-  `isRunningTests` checks in each type. `HostDependencies` hands the service
-  entries to both `ServerController` and `ServerNetworkManager`.
+  `isRunningTests` checks in each type. `HostDependencies` hands
+  the service entries to `ServerController` and the tool catalog.
   `AppEnvironment` makes every window presenter with the host's activation
   and hands their `show` closures down; `ServiceRegistry` is the table of
   every service's entry, the only place the service types are named
@@ -137,13 +137,20 @@ packages to chase those editor-only warnings.
 - `App/Tools/` - the service contract and what every tool is made of.
   `Service.swift` is the protocol; `ServiceEntry.swift` is one service's
   kind, switch key, and ID. `ServiceKind` gives the display name and selects
-  the UI presentation. The gate still identifies the service by its type.
-  `ToolCatalog.swift` builds, lists, and calls the tools. `ToolArgument.swift` makes each tool argument's JSON Schema and its
+  the UI presentation. It is also the service's
+  only identity, in the switches, the tool gate, and the status.
+  `ToolCatalog.swift` is built once by `AppEnvironment` and injected; it looks
+  up and lists tools, gives the access picker its choices, and says which
+  services run tasks. If it cannot be built, each tools request reports the
+  error. `ToolArgument.swift` makes each tool argument's JSON Schema and its
   parser from one value; declare a new argument as one of its kinds (or a
   `ToolArgument` with an explicit schema), never as a hand-written schema
-  plus a separate read, so tools/list cannot drift from what is enforced.
+  plus a separate read, so tools/list cannot drift from what is enforced. Build
+  one from several with `ToolArgument(combining:)`, and require one with
+  `.required(message)`.
   A wrong-typed value throws `ToolInputError` naming the key; `ToolErrors.swift`
-  decides which error text reaches a client. `ServicePermission.swift` is what a
+  decides which error text reaches a client and classifies each failure
+  (`ToolErrorKind`). `ServicePermission.swift` is what a
   service needs from macOS: its badge and Settings wording, its tool error,
   its toggle policy, and whether its tools run `activate()` first.
   `activate()` never opens System Settings; `App/Status/GuidanceRouter.swift`
@@ -157,10 +164,13 @@ packages to chase those editor-only warnings.
   `LocationService.swift` holds only the tool declarations and thin handlers;
   what they and the Location window share lives beside it: `LocationTrack`
   (whose track, which device), `LocationHealth` (is recording healthy, and
-  the `iCloud` wire names), `LocationPolicy` (every threshold and default,
-  the sample interval included; it reads nothing else), `LocationVocabulary`
-  (the stored provider, subject-key, and subject-kind values),
-  `PointDescription` (place, address, and venue wording),
+  the `iCloud` wire names), `LocationPolicy` (every threshold and default, the sample interval and
+  history retention included; it reads nothing else), `LocationVocabulary`
+  (the stored provider and subject-kind values, and how a subject is named to
+  a caller),
+  `PointDescription` (place, address, and venue wording), `RouteMatching`
+  (`TrackSegment` and how the track is drawn), `VisitInference` (visits and
+  `PlaceMatch`),
   `LocationPersonResolver` (a person query across both
   providers), and `LocationReports` (the wire DTOs; field order is key
   order). `LocationDataLifecycle` is everything Settings does to stored
@@ -220,7 +230,8 @@ packages to chase those editor-only warnings.
   here.
 - `App/Pairing/` - app-only client pairing: the pairing-code issuer,
   paired-client storage, and the Connect a Client window. `PairedClientStore`
-  is the only writer; `pair` returns once the client is saved, and
+  is the only writer; change or remove access through `ServerNetworkManager`,
+  which saves, closes the client's connections, then reloads. `pair` returns once the client is saved, and
   reports each pairing on `pairingOutcomes` after the list is reloaded.
   `ClientAccess` gates discovery, direct calls and task execution by signing
   key. Existing pairings without a policy retain all enabled tools. New
@@ -277,8 +288,11 @@ packages to chase those editor-only warnings.
   on one listener for the run; see
   `docs/solutions/integrations/loopback-connect-port-collision.md`),
   iCloud credential, Location, and
-  Find My People fixtures); use them rather
-  than writing another. `NWListener+StartUntilReady.swift` is compiled into
+  Find My People fixtures, `PairingFixtures.swift`, and `Scripts`, which runs
+  the shell library and the artifact module); use them rather
+  than writing another. `PackagingContractTests` fails when a bundle ID, the
+  Bonjour type, the agent plist, or an embedded executable's name drifts
+  between Swift, the plists, the project, and the scripts. `NWListener+StartUntilReady.swift` is compiled into
   `imcp-serverTests` too (the project lists it), so it imports nothing from
   either product. A test `NWListener` does not advertise Bonjour: the test
   host fails any type the app does not declare
@@ -301,7 +315,9 @@ packages to chase those editor-only warnings.
 - `Scripts/lib/imcp.sh` - sourced by the shell scripts. It is the only place
   that knows the install path (`IMCP_INSTALL_APP`), the shared build tree
   (`.build/DerivedData`, `IMCP_DERIVED_DATA_PATH`) and the Debug
-  `xcodebuild` flags both builds use (`IMCP_XCODEBUILD_DEBUG`), which processes belong to
+  `xcodebuild` flags both builds use (`IMCP_XCODEBUILD_DEBUG`), how to read a bundle's id
+  (`imcp_bundle_id`), where the Find My People setup files are
+  (`imcp_find_my_people_artifact_path`), which processes belong to
   the install (by exact executable path), and how to pause, stop, relaunch,
   and wait for the app. Put new process handling there. It never calls
   `launchctl`.
@@ -327,14 +343,15 @@ packages to chase those editor-only warnings.
   incomplete posture evidence; `observe-find-my-people.sh` must remain blind
   to names, coordinates, identifiers, keys, SQL, and absolute user paths.
   `find_my_people_artifacts.py` owns the scripts' side of the artifact
-  contract (formats, magic, file names, JSON keys) and the private-file reader
+  contract (folder, formats, magic, file names, JSON keys, size limit) and the private-file reader
   and publisher; the LLDB capture and the root verifier both use it.
   `FindMyPeopleArtifactScriptContractTests` fails when it, or the observer's
   database paths, drift from the Swift side.
 - `App/Status/` - the app's status for the menu-bar icon, the menu, and
   Settings: each row's words, level, and where a click on it leads
   (`AppStatus.swift`, `AppStatusModel.swift`), and `GuidanceRouter`, which
-  takes the owner to where a missing permission is granted.
+  takes the owner to where a missing permission is granted. `ServerState.swift`
+  holds the state label and master switch the menu and Settings share.
   `AppStatus.serviceAccess` is the one answer to whether each service that
   is on can reach its data; the menu badge, the Settings rows, and the Full
   Disk Access row read it, and every grant goes through
@@ -353,7 +370,7 @@ packages to chase those editor-only warnings.
   the front: activate, then order front; use it for any new window),
   `ServicePresentation.swift` (each service's icon and color, exhaustive over `ServiceKind`),
   and `StatusSummary.swift` (the status row vocabulary).
-- `App/Support/` - Foundation, AppKit, Logger, and Bundle extensions,
+- `App/Support/` - Foundation, Logger, and Bundle extensions, `Sound`,
   `NamedCases`, `AppLinks` (the web pages the app opens), `WallClock`
   (`Clock.swift`: the time of day and a sleep until a date, injected wherever
   a test moves time), `PreferenceKey` (persisted key names, each with its
@@ -366,8 +383,9 @@ packages to chase those editor-only warnings.
   `missing` is absence and drops a kept read after every write, and every
   app secret is read and written through it; each storage's `production`
   is the one instance per item), `AlwaysOnService` (the
-  always-on agent's `SMAppService`), `ReadOnlySQLite` (the read-only SQLite
-  reader behind the SQLite services and Find My People's local database),
+  always-on agent's `SMAppService`), `SQLiteConnection.swift` (the one SQLite statement layer: `ReadOnlySQLite` for
+  the SQLite services and Find My People's local database, `WritableSQLite` for
+  the location history),
   and `ReverseGeocoder` (the one
   reverse-geocoding call and the one placemark wording that Maps, Photos, and
   Location share; the address strings are wire output).
