@@ -7,13 +7,7 @@ import XCTest
 /// what a failing or revoked provider hides.
 final class LocationPeopleToolTests: XCTestCase {
     func testFriendsAreDeterministicAndLookupNeverGuessesDuplicateNames() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in
                 [
                     localStoragePerson(id: "b", name: "Alex", latitude: 41),
@@ -82,11 +76,7 @@ final class LocationPeopleToolTests: XCTestCase {
             XCTAssertEqual(error as? FindMyPeopleToolError, .friendNotFound("Nobody"))
         }
         let webOnly = LocationPersonResolver(
-            readiness: FindMyPeopleReadiness(
-                storage: peopleKeyStorage(database: InMemoryKeychainItem(), identity: InMemoryKeychainItem()),
-                peopleEnabled: false,
-                loadPeople: { _ in [] }
-            ),
+            readiness: peopleSwitchedOff(),
             snapshot: { self.webSnapshot(named: "Family") }
         )
         let partial = try await webOnly.position(for: "fam")
@@ -103,13 +93,7 @@ final class LocationPeopleToolTests: XCTestCase {
     /// ambiguity error suggests, passed back as `person`, picks its own
     /// person: in the live lookup and in recorded history alike.
     func testEachSuggestedIdentifierSettlesAnAmbiguousName() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in [localStoragePerson(id: "robin-friend", name: "Robin", latitude: 42)] }
         )
         let friends = try await readiness.friends()
@@ -147,31 +131,17 @@ final class LocationPeopleToolTests: XCTestCase {
         }
 
         let now = Date()
-        let store = LocationHistoryStore(url: temporaryDirectoryURL().appendingPathComponent("history.sqlite"))
+        let store = temporaryHistoryStore()
         _ = try await store.record([
-            LocationSample(
+            locationSample(
                 deviceID: "robin-phone",
                 deviceName: "Robin's iPhone",
                 personName: "Robin",
-                isMe: true,
                 latitude: 39,
                 longitude: -71,
-                accuracyMeters: 5,
-                positionType: "GPS",
                 timestamp: now.addingTimeInterval(-30)
             ),
-            LocationSample(
-                provider: LocationSampleProvider.people,
-                deviceID: friendID,
-                deviceName: "Find My People",
-                personName: "Robin",
-                isMe: false,
-                latitude: 42,
-                longitude: -74,
-                accuracyMeters: 5,
-                positionType: nil,
-                timestamp: now
-            ),
+            friendSample(deviceID: friendID, personName: "Robin", latitude: 42, timestamp: now),
         ])
         let history = try XCTUnwrap(
             LocationService.testing(peopleReadiness: readiness, historyStore: store).tools
@@ -206,24 +176,11 @@ final class LocationPeopleToolTests: XCTestCase {
     /// lists settles the query.
     func testWebPeopleWhoShareANameAreOnePerson() async throws {
         func person(_ name: String, id: String, latitude: Double, age: TimeInterval) -> FindMyPerson {
-            let device = FindMyDevice(
+            let device = findMyDevice(
                 id: id,
                 name: "\(name)'s iPhone",
-                model: nil,
-                deviceClass: "iPhone",
-                batteryLevel: nil,
-                batteryStatus: nil,
-                isThisDevice: false,
                 ownerID: "owner-\(id)",
-                canPlaySound: false,
-                location: FindMyFix(
-                    latitude: latitude,
-                    longitude: -71,
-                    horizontalAccuracy: 10,
-                    timestamp: Date().addingTimeInterval(-age),
-                    positionType: nil,
-                    isOld: false
-                )
+                location: findMyFix(latitude: latitude, longitude: -71, timestamp: Date().addingTimeInterval(-age))
             )
             return FindMyPerson(id: nil, name: name, isMe: false, devices: [device])
         }
@@ -234,11 +191,7 @@ final class LocationPeopleToolTests: XCTestCase {
         ]
         let snapshot = FindMySnapshot(devices: people.flatMap(\.devices), people: people)
         let resolver = LocationPersonResolver(
-            readiness: FindMyPeopleReadiness(
-                storage: peopleKeyStorage(),
-                peopleEnabled: false,
-                loadPeople: { _ in [] }
-            ),
+            readiness: peopleSwitchedOff(),
             snapshot: { snapshot }
         )
 
@@ -263,24 +216,11 @@ final class LocationPeopleToolTests: XCTestCase {
 
     /// The web provider sees one person, `name`, at 39, -71.
     private func webSnapshot(named name: String) -> FindMySnapshot {
-        let device = FindMyDevice(
+        let device = findMyDevice(
             id: "device-\(name)",
             name: "\(name)'s iPhone",
-            model: nil,
-            deviceClass: "iPhone",
-            batteryLevel: nil,
-            batteryStatus: nil,
-            isThisDevice: false,
             ownerID: "owner-\(name)",
-            canPlaySound: false,
-            location: FindMyFix(
-                latitude: 39,
-                longitude: -71,
-                horizontalAccuracy: 10,
-                timestamp: Date(),
-                positionType: nil,
-                isOld: false
-            )
+            location: findMyFix(latitude: 39, longitude: -71, timestamp: Date())
         )
         return FindMySnapshot(
             devices: [device],
@@ -289,57 +229,30 @@ final class LocationPeopleToolTests: XCTestCase {
     }
 
     func testProviderFailureHidesPeopleHistoryVisitsAndPlacesButKeepsWebHistory() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in throw LocalStoragePeopleError.incorrectKey }
         )
-        let directory = temporaryDirectoryURL()
         let now = Date()
-        let store = LocationHistoryStore(
-            url: directory.appendingPathComponent("history.sqlite"),
-            now: { now }
-        )
+        let store = temporaryHistoryStore(now: { now })
         // Two fixes each: a visit needs more than one sighting.
         _ = try await store.record([
-            LocationSample(
+            locationSample(
                 deviceID: "web-phone",
                 deviceName: "Web Phone",
                 personName: "Web Owner",
-                isMe: true,
                 latitude: 40,
                 longitude: -73,
-                accuracyMeters: 5,
-                positionType: "GPS",
                 timestamp: now.addingTimeInterval(-30)
             ),
-            LocationSample(
+            locationSample(
                 deviceID: "web-phone",
                 deviceName: "Web Phone",
                 personName: "Web Owner",
-                isMe: true,
                 latitude: 40,
                 longitude: -73,
-                accuracyMeters: 5,
-                positionType: "GPS",
                 timestamp: now
             ),
-            LocationSample(
-                provider: LocationSampleProvider.people,
-                deviceID: "friend_hidden",
-                deviceName: "Find My People",
-                personName: "Hidden Friend",
-                isMe: false,
-                latitude: 41,
-                longitude: -74,
-                accuracyMeters: 5,
-                positionType: nil,
-                timestamp: now
-            ),
+            friendSample(deviceID: "friend_hidden", personName: "Hidden Friend", timestamp: now),
         ])
         _ = try await store.setPlace(
             name: "Manual",
@@ -390,36 +303,23 @@ final class LocationPeopleToolTests: XCTestCase {
     }
 
     func testVisitsGroupWebByPersonAndPeopleByStableSubjectAndExposePeopleIdentity() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in [localStoragePerson(id: "friend-server", name: "Friend", latitude: 41)] }
         )
         let friends = try await readiness.friends()
         let friendID = try XCTUnwrap(friends.first?.identifier)
-        let directory = temporaryDirectoryURL()
         let now = Date()
-        let store = LocationHistoryStore(
-            url: directory.appendingPathComponent("history.sqlite"),
-            now: { now }
-        )
+        let store = temporaryHistoryStore(now: { now })
         var samples: [LocationSample] = []
         for device in ["phone", "watch"] {
             for offset in [0.0, 600.0] {
                 samples.append(
-                    LocationSample(
+                    locationSample(
                         deviceID: device,
                         deviceName: device,
                         personName: "Web Owner",
-                        isMe: true,
                         latitude: 40,
                         longitude: -73,
-                        accuracyMeters: 5,
-                        positionType: "GPS",
                         timestamp: now.addingTimeInterval(offset)
                     )
                 )
@@ -427,18 +327,7 @@ final class LocationPeopleToolTests: XCTestCase {
         }
         for offset in [0.0, 600.0] {
             samples.append(
-                LocationSample(
-                    provider: LocationSampleProvider.people,
-                    deviceID: friendID,
-                    deviceName: "Find My People",
-                    personName: "Friend",
-                    isMe: false,
-                    latitude: 41,
-                    longitude: -74,
-                    accuracyMeters: 5,
-                    positionType: nil,
-                    timestamp: now.addingTimeInterval(offset)
-                )
+                friendSample(deviceID: friendID, personName: "Friend", timestamp: now.addingTimeInterval(offset))
             )
         }
         _ = try await store.record(samples)
@@ -482,30 +371,15 @@ final class LocationPeopleToolTests: XCTestCase {
         XCTAssertEqual(history.first?["subjectIdentifier"] as? String, friendID)
     }
 
-    func testVisitsKeepTheLegacyTwentyThousandSampleWorkingSet() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: false,
-            loadPeople: { _ in [] }
-        )
-        let directory = temporaryDirectoryURL()
+    func testVisitsReadMoreThanFiveThousandSamples() async throws {
         let now = Date()
-        let store = LocationHistoryStore(
-            url: directory.appendingPathComponent("history.sqlite"),
-            now: { now }
-        )
+        let store = temporaryHistoryStore(now: { now })
         let samples = (0 ... 5_000).map { offset in
-            LocationSample(
-                deviceID: "phone",
+            locationSample(
                 deviceName: "Phone",
                 personName: "Web Owner",
-                isMe: true,
                 latitude: 40,
                 longitude: -73,
-                accuracyMeters: 5,
-                positionType: "GPS",
                 timestamp: now.addingTimeInterval(TimeInterval(offset))
             )
         }
@@ -518,7 +392,7 @@ final class LocationPeopleToolTests: XCTestCase {
             radiusMeters: 150,
             source: "manual"
         )
-        let service = LocationService.testing(peopleReadiness: readiness, historyStore: store)
+        let service = LocationService.testing(peopleReadiness: peopleSwitchedOff(), historyStore: store)
         let visits = try jsonArray(
             try await XCTUnwrap(service.tools.first { $0.name == "location_visits" })([
                 "startDate": .string(ISO8601DateFormatter().string(from: now.addingTimeInterval(-60))),
@@ -551,18 +425,12 @@ final class LocationPeopleToolTests: XCTestCase {
     }
 
     func testLocationFriendToolsUseOnlyTheInjectedLocalProvider() async throws {
-        let database = InMemoryKeychainItem()
-        let identity = InMemoryKeychainItem()
-        database.data = Data(repeating: 3, count: 32)
-        identity.data = Data(repeating: 4, count: 32)
-        let readiness = FindMyPeopleReadiness(
-            storage: peopleKeyStorage(database: database, identity: identity),
-            peopleEnabled: true,
+        let readiness = peopleReady(
             loadPeople: { _ in [localStoragePerson(id: "robin", name: "Robin")] }
         )
         let service = LocationService.testing(
             peopleReadiness: readiness,
-            historyStore: LocationHistoryStore(url: temporaryDirectoryURL().appendingPathComponent("history.sqlite"))
+            historyStore: temporaryHistoryStore()
         )
         let friendsTool = try XCTUnwrap(service.tools.first { $0.name == "location_friends" })
         let friendTool = try XCTUnwrap(service.tools.first { $0.name == "location_friend" })

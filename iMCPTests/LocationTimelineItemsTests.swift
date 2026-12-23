@@ -18,15 +18,10 @@ final class LocationTimelineItemsTests: XCTestCase {
         accuracy: Double? = 15
     ) -> LocationSample {
         let point = point ?? home
-        return LocationSample(
-            deviceID: "phone",
-            deviceName: "Rob's iPhone",
-            personName: "Rob",
-            isMe: true,
+        return locationSample(
             latitude: point.latitude,
             longitude: point.longitude,
             accuracyMeters: accuracy,
-            positionType: "Wifi",
             timestamp: base.addingTimeInterval(minutes * 60)
         )
     }
@@ -83,15 +78,7 @@ final class LocationTimelineItemsTests: XCTestCase {
     }
 
     func testRecurrenceIsNotCountedForNamedPlaces() {
-        let place = NamedPlace(
-            id: "1",
-            name: "Home",
-            latitude: home.latitude,
-            longitude: home.longitude,
-            radiusMeters: 100,
-            source: "manual",
-            createdAt: base
-        )
+        let place = namedPlace("Home", at: home)
         let here = visit(at: home, minutes: 0, ending: .ongoing, place: place)
         XCTAssertEqual(VisitInference.recurrence(of: [here], in: [here, here, here]), [1])
     }
@@ -99,15 +86,7 @@ final class LocationTimelineItemsTests: XCTestCase {
     func testRecurrencePreservesDuplicatesNamedExclusionsAndInclusiveRadius() {
         let here = visit(at: home, minutes: 0, ending: .ongoing)
         let there = visit(at: office, minutes: 60, ending: .ongoing)
-        let place = NamedPlace(
-            id: "1",
-            name: "Office",
-            latitude: office.latitude,
-            longitude: office.longitude,
-            radiusMeters: 100,
-            source: "manual",
-            createdAt: base
-        )
+        let place = namedPlace("Office", at: office)
         let named = visit(at: office, minutes: 120, ending: .ongoing, place: place)
         let distance = CLLocation(latitude: here.latitude, longitude: here.longitude)
             .distance(from: CLLocation(latitude: there.latitude, longitude: there.longitude))
@@ -238,7 +217,7 @@ final class LocationTimelineItemsTests: XCTestCase {
             visit(at: home, minutes: 0, ending: .queryBoundary),
             visit(at: office, minutes: 60, ending: .queryBoundary),
         ]
-        func timeline(_ gaps: [CoverageGap], visits: [Visit], device: String = "Rob's iPhone") -> DeviceTimeline {
+        func timeline(_ gaps: [CoverageGap], visits: [Visit], device: String = "Casey's iPhone") -> DeviceTimeline {
             DeviceTimeline(
                 deviceID: "phone",
                 deviceName: device,
@@ -253,13 +232,13 @@ final class LocationTimelineItemsTests: XCTestCase {
         }
         XCTAssertEqual(
             LocationTimelineItems.summary(timeline([], visits: visits)),
-            LocationTimelineItems.Summary(device: "Rob's iPhone", detail: "2 stops · no gaps")
+            LocationTimelineItems.Summary(device: "Casey's iPhone", detail: "2 stops · no gaps")
         )
         XCTAssertEqual(
             LocationTimelineItems.summary(
                 timeline([CoverageGap(from: base, to: base.addingTimeInterval(80 * 60))], visits: [visits[0]])
             ),
-            LocationTimelineItems.Summary(device: "Rob's iPhone", detail: "1 stop · 1 gap of 1h 20m")
+            LocationTimelineItems.Summary(device: "Casey's iPhone", detail: "1 stop · 1 gap of 1h 20m")
         )
         XCTAssertEqual(
             LocationTimelineItems.summary(
@@ -342,16 +321,7 @@ final class LocationTimelineItemsTests: XCTestCase {
 
     func testOnlyANewPlaceOfTheOwnersIsMarkedWhenSaved() {
         func place(_ name: String, _ kind: String) -> NamedPlace {
-            NamedPlace(
-                id: name,
-                name: name,
-                latitude: home.latitude,
-                longitude: home.longitude,
-                radiusMeters: 100,
-                source: "manual",
-                createdAt: base,
-                kind: kind
-            )
+            namedPlace(name, at: home, kind: kind)
         }
         let notable = NamedPlaceKind.notable
         let label = NamedPlaceKind.label
@@ -371,16 +341,7 @@ final class LocationTimelineItemsTests: XCTestCase {
 
     func testEachKindOfStopHasItsOwnOutline() {
         func place(_ kind: String) -> NamedPlace {
-            NamedPlace(
-                id: kind,
-                name: kind,
-                latitude: home.latitude,
-                longitude: home.longitude,
-                radiusMeters: 100,
-                source: "manual",
-                createdAt: base,
-                kind: kind
-            )
+            namedPlace(kind, at: home, kind: kind)
         }
         let kinds: [LocationTimelineItems.StopKind] = [
             .init(place(NamedPlaceKind.notable)), .init(place(NamedPlaceKind.label)), .init(nil),
@@ -403,15 +364,7 @@ final class LocationTimelineItemsTests: XCTestCase {
     }
 
     func testEveryStayAtOnePlaceSharesOnePin() {
-        let place = NamedPlace(
-            id: "1",
-            name: "Home",
-            latitude: home.latitude,
-            longitude: home.longitude,
-            radiusMeters: 100,
-            source: "manual",
-            createdAt: base
-        )
+        let place = namedPlace("Home", at: home)
         let first = visit(at: home, minutes: 0, ending: .ongoing, place: place)
         let away = visit(at: office, minutes: 60, ending: .ongoing)
         let again = visit(at: (home.latitude + 0.0002, home.longitude), minutes: 120, ending: .ongoing, place: place)

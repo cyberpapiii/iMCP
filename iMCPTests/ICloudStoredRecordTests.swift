@@ -31,10 +31,6 @@ final class ICloudStoredRecordTests: XCTestCase {
         )
     }
 
-    private func saved(_ data: Data?) throws -> ICloudCredentials {
-        try JSONDecoder().decode(ICloudCredentials.self, from: try XCTUnwrap(data))
-    }
-
     /// A manual sign-in whose steps return a session token and nothing else:
     /// no trust token, no country, no cookies.
     private func bareSignIn(loginBody: [String: Any]) async throws -> (
@@ -43,8 +39,7 @@ final class ICloudStoredRecordTests: XCTestCase {
         let transport = ScriptedTransport()
         let (storage, data) = storageInMemory()
         await storage.save(previous)
-        transport.stub("authorize/signin")
-        transport.stub("signin/init", json: challengeBody)
+        transport.stubSignInHandshake()
         transport.stub("signin/complete", headers: ["X-Apple-Session-Token": "new-session"])
         transport.stub("accountLogin", json: loginBody)
         let client = ICloudAuthClient(transport: transport, storage: storage, now: { [moment] in moment })
@@ -54,7 +49,7 @@ final class ICloudStoredRecordTests: XCTestCase {
         } catch {
             failure = error
         }
-        return (try saved(data()), await client.clientID, failure)
+        return (try savedCredentials(data()), await client.clientID, failure)
     }
 
     /// With an account the session replaces the old one whole: what it did
@@ -114,18 +109,14 @@ final class ICloudStoredRecordTests: XCTestCase {
             json: body
         )
         transport.install([
-            try XCTUnwrap(
-                HTTPCookie(properties: [
-                    .name: ICloudCookie.webAuthToken, .value: "new-webauth", .domain: ".icloud.com", .path: "/",
-                ])
-            )
+            appleCookie("new-webauth", name: ICloudCookie.webAuthToken)
         ])
         let client = ICloudAuthClient(transport: transport, storage: storage, now: { [moment] in moment })
 
         let outcome = await client.recover(.findMyRejected)
 
         XCTAssertEqual(outcome.label, "accountRepairRequired")
-        let record = try saved(data())
+        let record = try savedCredentials(data())
         XCTAssertEqual(record.trustToken, "new-trust")
         XCTAssertEqual(record.trustedAt, previous.trustedAt)
         XCTAssertEqual(record.accountCountry, "CAN")
