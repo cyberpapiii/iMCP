@@ -33,6 +33,31 @@ final class ShortcutsServiceTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
     }
 
+    /// The stand-in command exits before its last line is written, so a list
+    /// built at exit is missing that line.
+    func testListWaitsForOutputThatArrivesAfterTheCommandExits() async throws {
+        let command = temporaryDirectoryURL()
+        try "#!/bin/sh\necho First\n(sleep 0.5; echo Last) &\n".write(to: command, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+
+        let service = ShortcutsService(shortcutsPath: command.path)
+        let result = try await XCTUnwrap(service.tools.first { $0.name == "shortcuts_list" })([:])
+
+        guard case .json(let data) = result else { return XCTFail("expected JSON") }
+        XCTAssertEqual(try JSONDecoder().decode([String].self, from: data), ["First", "Last"])
+    }
+
+    func testWaitForOutputEndIsBounded() async {
+        let pipe = Pipe()
+        let buffer = drain(pipe)
+        defer { pipe.fileHandleForReading.readabilityHandler = nil }
+
+        let reached = await buffer.reachesEnd(within: .milliseconds(50))
+
+        XCTAssertFalse(reached)
+        withExtendedLifetime(pipe) {}
+    }
+
     func testRetainedOutputBound() throws {
         let data = Data(repeating: 65, count: 2 * PipeBuffer.capacity)
         let buffer = PipeBuffer()

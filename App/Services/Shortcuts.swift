@@ -8,6 +8,8 @@ final class PipeBuffer: @unchecked Sendable {
     static let capacity = 1024 * 1024
     private var data = Data()
     private var overflow = false
+    private var ended = false
+    private var onEnd: (@Sendable () -> Void)?
     var truncated: Bool { lock.withLock { overflow } }
 
     func append(_ newData: Data) {
@@ -21,6 +23,29 @@ final class PipeBuffer: @unchecked Sendable {
     func value() -> Data {
         lock.withLock { data }
     }
+
+    func end() {
+        let notify = lock.withLock {
+            ended = true
+            defer { onEnd = nil }
+            return onEnd
+        }
+        notify?()
+    }
+
+    /// Whether the pipe reached its end within `limit`. A child's exit does
+    /// not mean its output has all been read. The wait is bounded because a
+    /// process the child left running can hold the pipe open.
+    func reachesEnd(within limit: Duration) async -> Bool {
+        let reached: Void? = try? await withDeadline(limit, throwing: CancellationError()) { report in
+            let alreadyEnded = lock.withLock {
+                if !ended { onEnd = { report(.success(())) } }
+                return ended
+            }
+            if alreadyEnded { report(.success(())) }
+        }
+        return reached != nil
+    }
 }
 
 /// Collects a pipe's output as it arrives. A child that writes more than a
@@ -30,7 +55,10 @@ func drain(_ pipe: Pipe) -> PipeBuffer {
     let buffer = PipeBuffer()
     pipe.fileHandleForReading.readabilityHandler = { handle in
         let data = handle.availableData
-        if !data.isEmpty {
+        if data.isEmpty {
+            handle.readabilityHandler = nil
+            buffer.end()
+        } else {
             buffer.append(data)
         }
     }
@@ -51,9 +79,14 @@ func shortcutOutputText(at url: URL) -> String? {
 final class ShortcutsService: Service {
     static let shared = ShortcutsService()
 
-    private let shortcutsPath = "/usr/bin/shortcuts"
+    private let shortcutsPath: String
     private let executionTimeout: Duration = .seconds(300)
     private let listTimeout: Duration = .seconds(60)
+    private let outputEndTimeout: Duration = .seconds(2)
+
+    init(shortcutsPath: String = "/usr/bin/shortcuts") {
+        self.shortcutsPath = shortcutsPath
+    }
 
     private static let name = ToolArgument.required(
         "name",
@@ -95,13 +128,14 @@ final class ShortcutsService: Service {
     }
 
     /// Runs the `shortcuts` command and returns what it printed. `subject`
-    /// names the run in the log and in the failure a client reads.
+    /// names the run in the log and in the failure a client reads. `complete`
+    /// is false when the output did not end soon after the command exited.
     private func shortcuts(
         _ arguments: [String],
         subject: String,
         within limit: Duration,
         timeoutError: ToolFailure
-    ) async throws -> PipeBuffer {
+    ) async throws -> (output: PipeBuffer, complete: Bool) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shortcutsPath)
         process.arguments = arguments
@@ -156,20 +190,22 @@ final class ShortcutsService: Service {
         }
 
         guard process.terminationStatus == 0 else {
+            _ = await errorBuffer.reachesEnd(within: outputEndTimeout)
             log.error("\(subject) failed: \(stderr())")
             throw ToolFailure("\(subject) failed. See iMCP logs for details.")
         }
-        return outputBuffer
+        return (outputBuffer, await outputBuffer.reachesEnd(within: outputEndTimeout))
     }
 
     private func listShortcuts() async throws -> Value {
-        let printed = try await shortcuts(
+        let (printed, complete) = try await shortcuts(
             ["list"],
             subject: "shortcuts list",
             within: listTimeout,
             timeoutError: ToolFailure("shortcuts list timed out after \(listTimeout.components.seconds) seconds")
         )
 
+        guard complete else { throw ToolFailure("The shortcut list did not finish. Try again.") }
         guard !printed.truncated else { throw ToolFailure("Shortcut list exceeds 1 MiB.") }
         guard let output = String(data: printed.value(), encoding: .utf8) else {
             return .array([])
