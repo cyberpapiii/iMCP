@@ -20,7 +20,7 @@ Scripts/install-local.sh build
 # With active agents, use only the inert ad-hoc fixture host. No install,
 # service pause, key file, live endpoint or app launch is needed.
 Scripts/test.sh --isolated
-Scripts/test.sh --isolated --only iMCPTests/AgentWorkloadTests
+TEST_RUNNER_IMCP_BENCHMARK=1 Scripts/test.sh --isolated --only iMCPTests/AgentWorkloadTests
 
 # Run both test suites (CI runs the same script). It pauses the installed
 # app's watchdog and imcp-server processes, stops the app, and restores them
@@ -43,6 +43,10 @@ Scripts/lint.sh
 # Measure installed app latency, startup, memory, loaded CPU, and loopback throughput
 Scripts/measure-full-stack-performance.sh
 ```
+
+In a checkout under `~/Documents`, a test that reads a repo file can hang in
+`open()` until someone answers macOS's Documents prompt for the fixture host.
+If tests time out that way, run them from a worktree outside `~/Documents`.
 
 Do not run the `iMCP` scheme's test action through `xcodebuild` yourself. The
 always-on watchdog relaunches `/Applications/iMCP.app`, and a running installed

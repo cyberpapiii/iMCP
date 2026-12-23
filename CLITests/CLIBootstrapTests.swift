@@ -554,7 +554,7 @@ final class StdinRecoveryTests: XCTestCase {
         /// Touched only from the connection's callbacks, which run one at a
         /// time on `queue`.
         private final class FrameCollector: @unchecked Sendable {
-            var scanner = MessageFrameScanner()
+            var scanner = MessageFrameScanner(maxMessageBytes: .max)
             var frames: [MessageFrameScanner.Frame] = []
         }
 

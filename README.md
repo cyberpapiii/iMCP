@@ -384,7 +384,8 @@ Services.
 
 When agents are connected, use `Scripts/test.sh --isolated`. This builds
 a separate inert, ad-hoc host under `.build/Fixtures`. Add
-`--only iMCPTests/AgentWorkloadTests` for synthetic loopback benchmarks.
+`--only iMCPTests/AgentWorkloadTests` and set `TEST_RUNNER_IMCP_BENCHMARK=1`
+for the full synthetic loopback benchmark.
 It leaves the installed app, CLI sessions and watchdog running.
 
 `Scripts/test.sh` runs both test suites, the same way CI does. It pauses the

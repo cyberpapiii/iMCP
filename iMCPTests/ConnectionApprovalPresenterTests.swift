@@ -36,11 +36,16 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
         window = nil
     }
 
-    private func ask(_ id: UUID, fingerprint: String? = nil) -> Task<ApprovalAnswer, Never> {
+    private func ask(
+        _ id: UUID,
+        fingerprint: String? = nil,
+        policyUnavailable: Bool = false
+    ) -> Task<ApprovalAnswer, Never> {
         let request = ConnectionApprovalRequest(
             connectionID: id,
             clientName: "Client",
-            verifiedFingerprint: fingerprint
+            verifiedFingerprint: fingerprint,
+            policyUnavailable: policyUnavailable
         )
         let presenter = presenter!
         return Task { await presenter.present(request) }
@@ -198,6 +203,17 @@ final class ConnectionApprovalPresenterTests: XCTestCase {
 
     func testAClientWithNoVerifiedKeyIsNotPaired() async {
         let a = ask(idA, fingerprint: nil)
+        await waitUntilAsking(idA)
+
+        window.approve(pair: true)
+
+        let answer = await a.value
+        XCTAssertEqual(answer, .approved(pair: false, access: .readOnly))
+        XCTAssertFalse(window.isOpen)
+    }
+
+    func testAClientWhoseSavedAccessCannotBeReadIsNotPairedOverIt() async {
+        let a = ask(idA, fingerprint: fingerprint, policyUnavailable: true)
         await waitUntilAsking(idA)
 
         window.approve(pair: true)
