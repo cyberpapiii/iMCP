@@ -121,7 +121,6 @@ enum ICloudSignInScreen {
         }
     }
 
-    /// What the main button does.
     private enum PrimaryAction: CaseIterable {
         case signIn
         case verify

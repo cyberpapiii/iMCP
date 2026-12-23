@@ -55,7 +55,7 @@ struct FindMyWebKitAuthorizer: FindMyWebAuthorizing {
 @MainActor
 final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private static let log = Logger.service("location.findmy-authorization")
-    private static let findURL = URL(string: "https://www.icloud.com/find")!
+    private static let findURL = ICloudEndpoint.home.appending(path: "find")
     /// The injected script and this class talk through one message handler.
     static let messageHandler = "imcpFindMyAuthorization"
     /// What the script posts when Apple's page refuses the password.
@@ -67,7 +67,7 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
     private let accountName: String
     private let password: String
     private let initialCookies: [HTTPCookie]
-    private let timeout: Duration
+    private static let timeout: Duration = .seconds(40)
 
     private var continuation: CheckedContinuation<FindMyWebAuthorization, Swift.Error>?
     /// The client id on the page's last accepted iCloud call.
@@ -79,16 +79,10 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
     private var webView: WKWebView?
     private var pollTask: Task<Void, Never>?
 
-    init(
-        accountName: String,
-        password: String,
-        cookies: [HTTPCookie],
-        timeout: Duration = .seconds(40)
-    ) {
+    init(accountName: String, password: String, cookies: [HTTPCookie]) {
         self.accountName = accountName
         self.password = password
         self.initialCookies = cookies
-        self.timeout = timeout
     }
 
     func authorize() async throws -> FindMyWebAuthorization {
@@ -152,14 +146,13 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
         // Polled rather than observed: WKHTTPCookieStoreObserver is unproven
         // for a non-persistent store on Apple's live page, and a missed change
         // would time out after the password went out.
-        let timeout = timeout
         // The service cookie arrives before the page has finished: it still
         // makes its own Find My call, and cookies taken before that can name a
         // session Apple has not settled. So the cookies are taken once Find My
         // answers the page, or a few seconds after the cookie if it never does.
         pollTask = Task { [weak self] in
             let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: timeout)
+            let deadline = clock.now.advanced(by: Self.timeout)
             var serviceCookieAt: ContinuousClock.Instant?
             while !Task.isCancelled {
                 let expired = clock.now >= deadline
@@ -275,7 +268,7 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
         }
 
         var accepted: Bool { (200 ..< 300).contains(status) }
-        var isFindMy: Bool { path.contains("/fmipservice/") }
+        var isFindMy: Bool { path.contains("/\(ICloudEndpoint.findMyService)/") }
     }
 
     private func record(_ call: PageCall) {
@@ -293,10 +286,14 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
         return AppleDomain.contains(host, in: AppleDomain.account + AppleDomain.iCloud + AppleDomain.webContent)
     }
 
-    private static func autofillScript(accountName: String, password: String) -> String {
+    static func autofillScript(accountName: String, password: String) -> String {
         let account = jsonLiteral(accountName)
         let password = jsonLiteral(password)
         let rejected = jsonLiteral(credentialsRejectedMessage)
+        let identityHost = ICloudEndpoint.idmsa.host()!
+        let signInComplete = identityHost + ICloudEndpoint.auth.appending(path: "signin/complete").path
+        let watchedPaths = ["\(ICloudEndpoint.setup.path)/", "/\(ICloudEndpoint.findMyService)/"]
+            .map(regexLiteral).joined(separator: "|")
         return """
             (() => {
               const report = (message) => {
@@ -305,13 +302,13 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
               // On iCloud's own frames: report each setup and Find My call's
               // path, status, and client id, so iMCP can tell when the page's
               // session is whole and which client id Apple bound it to.
-              if (/(^|\\.)icloud\\.com$/.test(location.hostname) && !window.__imcpFindMyCalls) {
+              if (\(iCloudHostTest("location.hostname")) && !window.__imcpFindMyCalls) {
                 window.__imcpFindMyCalls = true;
                 const watched = (value) => {
                   try {
                     const url = new URL(value, location.href);
-                    if (!/(^|\\.)icloud\\.com$/.test(url.hostname)) return null;
-                    return /\\/setup\\/ws\\/1\\/|\\/fmipservice\\//.test(url.pathname) ? url : null;
+                    if (!\(iCloudHostTest("url.hostname"))) return null;
+                    return /\(watchedPaths)/.test(url.pathname) ? url : null;
                   } catch (_) { return null; }
                 };
                 const tell = (url, status) => report(JSON.stringify({
@@ -334,7 +331,7 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
                 }
                 return;
               }
-              if (location.hostname !== "idmsa.apple.com" || window.__imcpFindMyAuthorization) return;
+              if (location.hostname !== "\(identityHost)" || window.__imcpFindMyAuthorization) return;
               window.__imcpFindMyAuthorization = true;
               report("identity frame loaded");
               const requestPath = (value) => {
@@ -347,7 +344,7 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
               XMLHttpRequest.prototype.open = function (method, url, ...rest) {
                 this.addEventListener("loadend", () => {
                   const path = requestPath(url);
-                  if (path.endsWith("idmsa.apple.com/appleauth/auth/signin/complete") && this.status === 403) {
+                  if (path.endsWith("\(signInComplete)") && this.status === 403) {
                     report(\(rejected));
                   }
                 });
@@ -408,6 +405,16 @@ final class FindMyWebAuthorizer: NSObject, WKNavigationDelegate, WKScriptMessage
               }, 700);
             })();
             """
+    }
+
+    /// JavaScript that tests whether the host `expression` names is iCloud's.
+    private static func iCloudHostTest(_ expression: String) -> String {
+        let tests = AppleDomain.iCloud.map { "/(^|\\.)\(regexLiteral($0))$/.test(\(expression))" }
+        return "(\(tests.joined(separator: " || ")))"
+    }
+
+    private static func regexLiteral(_ text: String) -> String {
+        text.replacing("/", with: "\\/").replacing(".", with: "\\.")
     }
 
     private static func jsonLiteral(_ value: String) -> String {

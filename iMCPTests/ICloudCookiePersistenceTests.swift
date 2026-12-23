@@ -10,7 +10,7 @@ import XCTest
 /// that, so a snapshot written once at sign-in is what makes a reboot a day
 /// later end in "sign in again".
 final class ICloudCookiePersistenceTests: XCTestCase {
-    private func storedCredentials(cookies: [ICloudStoredCookie]) -> ICloudCredentials {
+    private func storedCredentials(cookies: [ICloudStoredCookie]?) -> ICloudCredentials {
         ICloudCredentials(
             accountName: "user@example.com",
             accountCountry: "USA",
@@ -64,12 +64,28 @@ final class ICloudCookiePersistenceTests: XCTestCase {
 
         let fallbackTransport = ScriptedTransport()
         let (fallbackStorage, _) = storageInMemory()
-        await fallbackStorage.save(storedCredentials(cookies: []))
+        await fallbackStorage.save(storedCredentials(cookies: nil))
         fallbackTransport.stub("validate", json: accountLoginBody())
         _ = await ICloudAuthClient(transport: fallbackTransport, storage: fallbackStorage).recover(.launch)
 
         XCTAssertFalse(fallbackTransport.allCookies().isEmpty)
         XCTAssertTrue(fallbackTransport.allCookies().allSatisfy(\.isSecure))
+    }
+
+    /// The two legacy values carry no expiry, so replaying them for a jar
+    /// that has expired would send Apple tokens known to be dead.
+    func testAnExpiredJarIsNotReplacedByTheLegacyValues() async throws {
+        let transport = ScriptedTransport()
+        let (storage, _) = storageInMemory()
+        var expired = storedWebAuthCookie("webauth")
+        expired.expiresAt = Date(timeIntervalSinceNow: -60)
+        await storage.save(storedCredentials(cookies: [expired]))
+        transport.stub("validate", json: accountLoginBody())
+
+        _ = await ICloudAuthClient(transport: transport, storage: storage).recover(.launch)
+
+        XCTAssertEqual(transport.requests(matching: "validate").count, 1)
+        XCTAssertTrue(transport.allCookies().isEmpty)
     }
 
     func testFindMyHostCookiesSurvivePersistenceAndRestore() async throws {
@@ -293,7 +309,7 @@ final class ICloudCookiePersistenceTests: XCTestCase {
             )
         }
         let clock = TestClock()
-        let session = ICloudSession(transport: transport, storage: storage, cookieWriteInterval: 60, clock: clock)
+        let session = ICloudSession(transport: transport, storage: storage, clock: clock)
         await session.restoreIfNeeded()
         XCTAssertTrue(session.isSignedIn)
         let findMy = try XCTUnwrap(session.findMy)
@@ -307,7 +323,7 @@ final class ICloudCookiePersistenceTests: XCTestCase {
         _ = try await findMy.snapshot()
         transport.setCookies([cookie("X-APPLE-WEBAUTH-TOKEN", "third")], for: ICloudEndpoint.home)
         _ = try await findMy.snapshot()
-        await session.advance(clock, by: 59)
+        await session.advance(clock, by: ICloudSession.cookieWriteInterval - 1)
         XCTAssertEqual(keychain.saves, writesAfterFirst, "a rotation inside the window must not write yet")
 
         await session.advance(clock, by: 1)
@@ -333,7 +349,7 @@ final class ICloudCookiePersistenceTests: XCTestCase {
                 ]
             )
         }
-        let session = ICloudSession(transport: transport, storage: storage, cookieWriteInterval: 60)
+        let session = ICloudSession(transport: transport, storage: storage)
         await session.restoreIfNeeded()
         let findMy = try XCTUnwrap(session.findMy)
 

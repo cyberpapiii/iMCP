@@ -13,6 +13,43 @@ struct ICloudStoredCookie: Codable, Equatable, Hashable, Sendable {
     var domain: String
     var path: String
     var expiresAt: Date?
+
+    /// An expired cookie is not worth replaying, and sending one can make
+    /// Apple reject the whole jar rather than just ignore that entry.
+    func isExpired(asOf moment: Date) -> Bool {
+        expiresAt.map { $0 <= moment } ?? false
+    }
+}
+
+extension ICloudStoredCookie {
+    /// Nil for the repair marker: it is response-local and can outlive the
+    /// repaired account in a cookie jar, and storing it would make every
+    /// future launch look gated.
+    init?(_ cookie: HTTPCookie) {
+        guard cookie.name != ICloudCookie.accountRepair else { return nil }
+        self.init(
+            name: cookie.name,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path,
+            expiresAt: cookie.expiresDate
+        )
+    }
+
+    /// Every cookie Apple sets here is Secure, and the stored form does not
+    /// record the flag. Without it a restored cookie could be sent over
+    /// plain HTTP.
+    var httpCookie: HTTPCookie? {
+        var properties: [HTTPCookiePropertyKey: Any] = [
+            .name: name,
+            .value: value,
+            .domain: domain,
+            .path: path,
+            .secure: "TRUE",
+        ]
+        properties[.expires] = expiresAt
+        return HTTPCookie(properties: properties)
+    }
 }
 
 /// What iMCP keeps after an iCloud sign-in: the tokens Apple hands back, which
@@ -77,6 +114,30 @@ struct ICloudCredentials: Codable, Equatable, Sendable {
     var accountRepairPending: Bool? = nil
 }
 
+extension ICloudCredentials {
+    /// The jar to replay. A record written before the whole jar was kept has
+    /// only the two web-auth values: enough to validate the saved session,
+    /// which writes the full jar next time.
+    func liveCookies(asOf moment: Date) -> [HTTPCookie] {
+        let jar =
+            cookies
+            ?? [(ICloudCookie.webAuthToken, webAuthToken), (ICloudCookie.webAuthUser, webAuthUser)]
+            .compactMap { name, value in
+                value.map {
+                    ICloudStoredCookie(name: name, value: $0, domain: ".icloud.com", path: "/", expiresAt: nil)
+                }
+            }
+        return jar.filter { !$0.isExpired(asOf: moment) }.compactMap(\.httpCookie)
+    }
+
+    /// Keeps the legacy web-auth values in step with the jar, for a
+    /// downgrade to read.
+    fileprivate mutating func updateLegacyWebAuthFields() {
+        webAuthToken = cookies?.first { $0.name == ICloudCookie.webAuthToken }?.value ?? webAuthToken
+        webAuthUser = cookies?.first { $0.name == ICloudCookie.webAuthUser }?.value ?? webAuthUser
+    }
+}
+
 /// Only `errSecItemNotFound` counts as empty. A transient Keychain error read
 /// as absence would present a signed-in user with a sign-in sheet and then
 /// overwrite their live tokens.
@@ -135,7 +196,8 @@ struct ICloudCredentialStorage: Sendable {
     ) async throws(ICloudAuthError) -> ICloudCredentials? {
         let outcome = await item.perform { item -> Result<ICloudCredentials?, ICloudAuthError> in
             do throws(ICloudAuthError) {
-                guard let record = try change(item.read()) else { return .success(nil) }
+                guard var record = try change(item.read()) else { return .success(nil) }
+                record.updateLegacyWebAuthFields()
                 return item.save(record) ? .success(record) : .failure(.couldNotStoreSession)
             } catch {
                 return .failure(error)

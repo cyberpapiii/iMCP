@@ -214,16 +214,12 @@ extension ICloudSession {
         transport: ICloudHTTPTransport,
         storage: ICloudCredentialStorage,
         webAuthorizer: FindMyWebAuthorizing = ScriptedWebAuthorizer(),
-        cookieWriteInterval: TimeInterval = 60,
-        recoveryRetryInterval: TimeInterval = 5 * 60,
         clock: TestClock = TestClock()
     ) {
         self.init(
             transport: transport,
             storage: storage,
             webAuthorizer: webAuthorizer,
-            cookieWriteInterval: cookieWriteInterval,
-            recoveryRetryInterval: recoveryRetryInterval,
             clock: clock.wallClock,
             waitForNetwork: { clock.waitForNetwork() }
         )

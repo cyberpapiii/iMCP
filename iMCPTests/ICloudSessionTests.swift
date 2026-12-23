@@ -424,11 +424,7 @@ final class ICloudSessionTests: XCTestCase {
         var body = accountLoginBody()
         body["termsUpdateNeeded"] = true
         transport.stub("accountLogin", json: body)
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60
-        )
+        let session = ICloudSession(transport: transport, storage: storage)
 
         await session.signIn(accountName: "user@example.com", password: "pw")
 
@@ -447,11 +443,7 @@ final class ICloudSessionTests: XCTestCase {
         transport.stub("signin/complete", status: 409, json: ["authType": "hsa2"])
         transport.stubRaw("appleauth/auth", body: "<html></html>")
         transport.stub("verify/trusteddevice")
-        let session = ICloudSession(
-            transport: transport,
-            storage: storage,
-            recoveryRetryInterval: 60
-        )
+        let session = ICloudSession(transport: transport, storage: storage)
         await session.signIn(accountName: "user@example.com", password: "pw")
 
         transport.stub("verify/trusteddevice/securitycode")
