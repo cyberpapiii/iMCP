@@ -631,6 +631,129 @@ final class LocationHistoryStoreTests: XCTestCase {
         XCTAssertEqual(migrated[0].sourceDeviceID, "legacy-phone")
     }
 
+    /// What reaches the file, column by column, storage class included. The
+    /// history cannot be recorded again, so a row must read the same to every
+    /// version that opens it.
+    func testRowsReachTheFileWithEveryColumnAsItHasAlwaysBeen() async throws {
+        let phone = FindMyDevice(
+            id: "phone",
+            name: "Sam's iPhone",
+            model: "iPhone",
+            deviceClass: "iPhone",
+            batteryLevel: nil,
+            batteryStatus: nil,
+            isThisDevice: false,
+            ownerID: nil,
+            canPlaySound: true,
+            location: FindMyFix(
+                latitude: 40.5,
+                longitude: -73.25,
+                horizontalAccuracy: 12,
+                timestamp: Date(timeIntervalSince1970: 1_700_000_000),
+                positionType: "GPS",
+                isOld: false
+            )
+        )
+        let web = LocationSampler.samples(
+            from: FindMySnapshot(
+                devices: [phone],
+                people: [FindMyPerson(id: nil, name: "Sam", isMe: true, devices: [phone])]
+            ),
+            chosen: nil
+        )
+        let friend = LocationSampler.samples(from: [
+            FindMyFriendHistoryFix(
+                identifier: "friend_ab01",
+                name: "Alex",
+                latitude: 41.5,
+                longitude: -74.25,
+                horizontalAccuracyMeters: nil,
+                timestamp: Date(timeIntervalSince1970: 1_700_000_060)
+            )
+        ])
+        _ = try await store.record(web + friend)
+        let place = try await store.setPlace(
+            name: "Office",
+            latitude: 40.5,
+            longitude: -73.25,
+            radiusMeters: 150,
+            source: NamedPlaceSource.person,
+            kind: NamedPlaceKind.label
+        )
+        let end = CLLocationCoordinate2D(latitude: 2, longitude: -2)
+        try await store.saveRoute(.path([CLLocationCoordinate2D(latitude: 1, longitude: -1), end]), for: "walk")
+        try await store.saveRoute(.none, for: "river")
+        try await store.saveSpot(SpotLookup(venues: [], address: "1 Main St"), for: "corner")
+
+        XCTAssertEqual(
+            try rawRows("SELECT * FROM samples ORDER BY timestamp"),
+            [
+                "provider='find-my-web' subject_id='phone' subject_kind='device' source_device_id='phone' "
+                    + "device_id='phone' device_name='Sam''s iPhone' person_name='Sam' is_me=1 latitude=40.5 "
+                    + "longitude=-73.25 accuracy=12.0 position_type='GPS' timestamp=1700000000.0",
+                "provider='find-my-people' subject_id='friend_ab01' subject_kind='person' source_device_id=NULL "
+                    + "device_id='friend_ab01' device_name='Find My People' person_name='Alex' is_me=0 latitude=41.5 "
+                    + "longitude=-74.25 accuracy=NULL position_type=NULL timestamp=1700000060.0",
+            ]
+        )
+        XCTAssertEqual(
+            try rawRows("SELECT id, name, latitude, longitude, radius, source, typeof(created_at) t, kind FROM places"),
+            [
+                "id='\(place.id)' name='Office' latitude=40.5 longitude=-73.25 radius=150.0 source='person' "
+                    + "t='real' kind='label'"
+            ]
+        )
+        XCTAssertEqual(
+            try rawRows("SELECT * FROM routes ORDER BY key"),
+            [
+                "key='river' path=X'' saved_at=1703456000.0",
+                "key='walk' path=X'000000000000F03F000000000000F0BF000000000000004000000000000000C0' "
+                    + "saved_at=1703456000.0",
+            ]
+        )
+        XCTAssertEqual(
+            try rawRows("SELECT key, typeof(value) t, json_extract(value, '$.address') a, saved_at FROM spots"),
+            ["key='corner' t='blob' a='1 Main St' saved_at=1703456000.0"]
+        )
+        XCTAssertEqual(try rawRows("PRAGMA user_version"), ["user_version=2"])
+        XCTAssertEqual(try rawRows("PRAGMA journal_mode"), ["journal_mode='wal'"])
+        XCTAssertEqual(
+            try rawRows("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name"),
+            ["places", "routes", "samples", "samples_by_subject_fix", "samples_by_time", "spots"].map { "name='\($0)'" }
+        )
+    }
+
+    /// The store's file read by SQLite alone, each value as an SQL literal.
+    private func rawRows(_ sql: String) throws -> [String] {
+        var db: OpaquePointer?
+        let path = directory.appendingPathComponent("history.sqlite").path
+        XCTAssertEqual(sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK, sql)
+        defer { sqlite3_finalize(statement) }
+        var rows: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let columns = (0 ..< sqlite3_column_count(statement)).map { index -> String in
+                let name = String(cString: sqlite3_column_name(statement, index))
+                switch sqlite3_column_type(statement, index) {
+                case SQLITE_NULL: return "\(name)=NULL"
+                case SQLITE_INTEGER: return "\(name)=\(sqlite3_column_int64(statement, index))"
+                case SQLITE_FLOAT: return "\(name)=\(sqlite3_column_double(statement, index))"
+                case SQLITE_BLOB:
+                    let count = Int(sqlite3_column_bytes(statement, index))
+                    let bytes = sqlite3_column_blob(statement, index).map { Data(bytes: $0, count: count) } ?? Data()
+                    return "\(name)=X'\(bytes.hexString.uppercased())'"
+                default:
+                    let text = String(cString: sqlite3_column_text(statement, index))
+                    return "\(name)='\(text.replacingOccurrences(of: "'", with: "''"))'"
+                }
+            }
+            rows.append(columns.joined(separator: " "))
+        }
+        return rows
+    }
+
     func testHistoryFilesAreOwnerOnly() async throws {
         _ = try await store.record([sample(secondsFromNow: 0)])
         let url = await store.fileURL
