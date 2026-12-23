@@ -3,8 +3,8 @@ import Foundation
 @testable import iMCP
 
 /// Time that moves only when a test says so, through `wallClock`. Its users
-/// are `ICloudSession`, `LocationWindowModel`, `NetworkDiscoveryManager`,
-/// `ConnectionApprovalPresenter`, and `ServerNetworkManager`'s setup
+/// are `ICloudSession`, `LocationWindowModel`, `LocationSampler`,
+/// `NetworkDiscoveryManager`, `ConnectionApprovalPresenter`, and `ServerNetworkManager`'s setup
 /// deadline. Work scheduled on it runs on `advance(by:)`, followed by the
 /// owner's `settle()` where it has one (`ICloudSession`,
 /// `LocationWindowModel`, `LocationSampler`, `NetworkDiscoveryManager`,

@@ -105,13 +105,11 @@ final class FindMyPeopleReadinessTests: XCTestCase {
             )
             XCTFail("Expected a typed partial purge failure")
         } catch {
-            XCTAssertEqual(
-                error as? FindMyPeopleLifecycleError,
-                .secretPurgeFailed(databaseKeyCleared: true, identitySecretCleared: false)
-            )
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
         }
         let isEnabled = await readiness.isPeopleEnabled()
         XCTAssertEqual(events.all, ["quiesce", "history", "handoff"])
+        XCTAssertNil(database.data)
         XCTAssertFalse(isEnabled)
     }
 
@@ -138,9 +136,8 @@ final class FindMyPeopleReadinessTests: XCTestCase {
         XCTAssertFalse(isEnabled)
     }
 
-    /// "Clear Key Only" leaves the identity secret on purpose, so a failure
-    /// reports both secrets as still there.
-    func testClearingTheKeyAloneReportsWhatIsStillStored() async throws {
+    /// "Clear Key Only" leaves the identity secret on purpose.
+    func testClearingTheKeyAloneReportsAFailureAndKeepsTheIdentity() async throws {
         let identity = InMemoryKeychainItem(Data(repeating: 4, count: 32))
         let readiness = FindMyPeopleReadiness(
             storage: peopleKeyStorage(
@@ -155,10 +152,7 @@ final class FindMyPeopleReadinessTests: XCTestCase {
             try await readiness.clearDatabaseKey()
             XCTFail("Expected the key deletion failure")
         } catch {
-            XCTAssertEqual(
-                error as? FindMyPeopleLifecycleError,
-                .secretPurgeFailed(databaseKeyCleared: false, identitySecretCleared: false)
-            )
+            XCTAssertEqual(error as? FindMyPeopleLifecycleError, .secretPurgeFailed)
         }
         XCTAssertNotNil(identity.data)
         let isEnabled = await readiness.isPeopleEnabled()

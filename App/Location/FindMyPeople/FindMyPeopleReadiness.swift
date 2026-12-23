@@ -52,9 +52,7 @@ enum FindMyPeopleToolError: Error, ClientFacingError, Equatable {
 
 enum FindMyPeopleLifecycleError: Error, ClientFacingError, Equatable {
     case historyPurgeFailed
-    /// Which secrets are gone afterwards. Clearing the key alone leaves the
-    /// identity secret in place, so it reports `identitySecretCleared: false`.
-    case secretPurgeFailed(databaseKeyCleared: Bool, identitySecretCleared: Bool)
+    case secretPurgeFailed
     case setupPurgeFailed
 
     var errorDescription: String? {
@@ -239,13 +237,17 @@ actor FindMyPeopleReadiness {
     func clearDatabaseKey() async throws {
         await revokeAndQuiesce()
         guard await storage.clearDatabaseKey() else {
-            throw FindMyPeopleLifecycleError.secretPurgeFailed(databaseKeyCleared: false, identitySecretCleared: false)
+            throw FindMyPeopleLifecycleError.secretPurgeFailed
         }
     }
 
-    /// Called only after `revokeAndQuiesce()`, so nothing is reading with them.
-    func clearSecrets() async -> (databaseKeyCleared: Bool, identitySecretCleared: Bool) {
-        (await storage.clearDatabaseKey(), await storage.clearIdentitySecret())
+    /// Whether both secrets are gone; each is tried whatever became of the
+    /// other. Called only after `revokeAndQuiesce()`, so nothing is reading
+    /// with them.
+    func clearSecrets() async -> Bool {
+        let keyCleared = await storage.clearDatabaseKey()
+        let identityCleared = await storage.clearIdentitySecret()
+        return keyCleared && identityCleared
     }
 
     /// Throws unless People history may be shown now. A real memory-only
